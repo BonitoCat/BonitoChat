@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=BonitoChat
+GenericName=Matrix Chat
+Comment=Chat client for the Matrix network
+Exec=bonitochat %U
+Icon=dev.bonito.bonitochat
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=matrix;chat;messenger;element;
+StartupNotify=true
+StartupWMClass=bonitochat
+MimeType=x-scheme-handler/matrix;

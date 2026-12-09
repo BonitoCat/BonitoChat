@@ -1,0 +1,17 @@
+pkgname=bonitochat
+pkgver=${BONITO_VERSION//-/_}
+pkgrel=1
+pkgdesc='Matrix chat client with a Discord-like interface and tray support'
+arch=('x86_64')
+url='https://github.com/BonitoCat'
+license=('AGPL-3.0-or-later')
+depends=(
+    'gtk3' 'libsecret' 'webkit2gtk-4.1' 'xapp' 'libpulse' 'gstreamer'
+    'sqlite' 'mpv' 'libglvnd' 'libx11' 'hicolor-icon-theme'
+)
+options=('!strip' '!debug')
+
+package() {
+    cp -a --no-preserve=ownership "$BONITO_PACKAGE_TREE/." "$pkgdir/"
+    install -Dm644 "$BONITO_LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

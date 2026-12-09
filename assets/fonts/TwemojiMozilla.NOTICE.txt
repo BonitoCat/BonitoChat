@@ -1,0 +1,3 @@
+Twemoji Mozilla (https://github.com/mozilla/twemoji-colr)
+Emoji artwork: Twemoji, Copyright Twitter, Inc. and other contributors, licensed under CC-BY 4.0 (https://creativecommons.org/licenses/by/4.0/).
+Font build: Mozilla, licensed under the Apache License 2.0.
