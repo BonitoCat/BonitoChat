@@ -65,6 +65,7 @@ add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
+  "status_notifier.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -98,6 +99,15 @@ set_target_properties(${BINARY_NAME}
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.
 include(flutter/generated_plugins.cmake)
+
+# flutter_webrtc has an unused global, which newer Clang versions warn about and
+# the standard settings turn into an error.
+include(CheckCXXCompilerFlag)
+check_cxx_compiler_flag(-Wunused-but-set-global HAS_UNUSED_BUT_SET_GLOBAL)
+if(HAS_UNUSED_BUT_SET_GLOBAL AND TARGET flutter_webrtc_plugin)
+  target_compile_options(flutter_webrtc_plugin PRIVATE
+    -Wno-error=unused-but-set-global)
+endif()
 
 
 # === Installation ===

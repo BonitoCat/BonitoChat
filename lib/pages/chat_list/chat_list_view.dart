@@ -24,6 +24,15 @@ class ChatListView extends StatelessWidget {
     final oneColumnSpacesMode =
         !FluffyThemes.isColumnMode(context) &&
         AppSettings.displayNavigationRail.value;
+    final navigationRail =
+        (FluffyThemes.isColumnMode(context) ||
+            AppSettings.displayNavigationRail.value)
+        ? SpacesNavigationRail(
+            activeSpaceId: controller.activeSpaceId,
+            onGoToChats: controller.clearActiveSpace,
+            onGoToSpaceId: controller.setActiveSpace,
+          )
+        : SizedBox(width: 0, height: MediaQuery.sizeOf(context).height);
     return PopScope(
       canPop: !controller.isSearchMode && controller.activeSpaceId == null,
       onPopInvokedWithResult: (pop, _) {
@@ -43,24 +52,15 @@ class ChatListView extends StatelessWidget {
             color: FluffyThemes.isColumnMode(context)
                 ? Theme.of(context).colorScheme.surfaceContainerLowest
                 : Theme.of(context).colorScheme.surface,
-            child: AnimatedSize(
-              duration: FluffyThemes.isCompact
-                  ? Duration.zero
-                  : FluffyThemes.animationDuration,
-              curve: FluffyThemes.animationCurve,
-              child:
-                  (FluffyThemes.isColumnMode(context) ||
-                      AppSettings.displayNavigationRail.value)
-                  ? SpacesNavigationRail(
-                      activeSpaceId: controller.activeSpaceId,
-                      onGoToChats: controller.clearActiveSpace,
-                      onGoToSpaceId: controller.setActiveSpace,
-                    )
-                  : SizedBox(
-                      width: 0,
-                      height: MediaQuery.sizeOf(context).height,
-                    ),
-            ),
+            // AnimatedSize must not be used with Duration.zero, it would mark
+            // itself dirty during layout when the size of the child changes.
+            child: FluffyThemes.isCompact
+                ? navigationRail
+                : AnimatedSize(
+                    duration: FluffyThemes.animationDuration,
+                    curve: FluffyThemes.animationCurve,
+                    child: navigationRail,
+                  ),
           ),
 
           Expanded(

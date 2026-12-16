@@ -9,5 +9,5 @@ Terminal=false
 Categories=Network;InstantMessaging;Chat;
 Keywords=matrix;chat;messenger;element;
 StartupNotify=true
-StartupWMClass=bonitochat
+StartupWMClass=dev.bonito.bonitochat
 MimeType=x-scheme-handler/matrix;

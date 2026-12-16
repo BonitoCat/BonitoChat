@@ -4,17 +4,22 @@
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
+#ifdef GDK_WINDOWING_WAYLAND
+#include <gdk/gdkwayland.h>
+#endif
 
 #ifdef HAVE_XAPP
 #include <libxapp/xapp-status-icon.h>
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+#include "status_notifier.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   GtkWindow* window;
+  StatusNotifier* notifier;
   GtkStatusIcon* tray_icon;
 #ifdef HAVE_XAPP
   XAppStatusIcon* xapp_icon;
@@ -24,6 +29,8 @@ struct _MyApplication {
   GtkWidget* tray_quit_item;
   FlMethodChannel* tray_channel;
   gchar* tray_icon_dir;
+  gchar* tray_path;
+  gchar* tray_tooltip;
   gboolean start_hidden;
   gboolean tray_enabled;
   gint64 last_focus_out;
@@ -156,8 +163,28 @@ static gboolean on_delete_event(GtkWidget* widget, GdkEvent* event,
   return TRUE;
 }
 
-static void on_tray_activate(GtkStatusIcon* icon, gpointer user_data) {
+// Lets the compositor focus the window for a click on the tray icon.
+static void apply_activation_token(const gchar* token) {
+#ifdef GDK_WINDOWING_WAYLAND
+  GdkDisplay* display = gdk_display_get_default();
+  if (token != nullptr && GDK_IS_WAYLAND_DISPLAY(display)) {
+    gdk_wayland_display_set_startup_notification_id(display, token);
+  }
+#endif
+}
+
+static void on_notifier_activate(const gchar* token, gpointer user_data) {
+  apply_activation_token(token);
   toggle_window(MY_APPLICATION(user_data), GDK_CURRENT_TIME);
+}
+
+static void on_notifier_show(const gchar* token, gpointer user_data) {
+  apply_activation_token(token);
+  show_window(MY_APPLICATION(user_data));
+}
+
+static void on_notifier_quit(gpointer user_data) {
+  g_application_quit(G_APPLICATION(user_data));
 }
 
 static void on_tray_show_item(GtkMenuItem* item, gpointer user_data) {
@@ -168,20 +195,24 @@ static void on_tray_quit_item(GtkMenuItem* item, gpointer user_data) {
   g_application_quit(G_APPLICATION(user_data));
 }
 
-static void on_tray_popup_menu(GtkStatusIcon* icon, guint button,
-                               guint activate_time, gpointer user_data) {
-  MyApplication* self = MY_APPLICATION(user_data);
-  gtk_menu_popup_at_pointer(GTK_MENU(self->tray_menu), nullptr);
-}
-
 #ifdef HAVE_XAPP
 static void on_xapp_activate(XAppStatusIcon* icon, guint button, guint time,
                              gpointer user_data) {
   toggle_window(MY_APPLICATION(user_data), time);
 }
+#else
+static void on_tray_activate(GtkStatusIcon* icon, gpointer user_data) {
+  toggle_window(MY_APPLICATION(user_data), GDK_CURRENT_TIME);
+}
+
+static void on_tray_popup_menu(GtkStatusIcon* icon, guint button,
+                               guint activate_time, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  gtk_menu_popup_at_pointer(GTK_MENU(self->tray_menu), nullptr);
+}
 #endif
 
-static gboolean tray_exists(MyApplication* self) {
+static gboolean legacy_tray_exists(MyApplication* self) {
 #ifdef HAVE_XAPP
   if (self->xapp_icon != nullptr) {
     return TRUE;
@@ -191,34 +222,31 @@ static gboolean tray_exists(MyApplication* self) {
   return self->tray_icon != nullptr;
 }
 
-static void tray_create_icon(MyApplication* self, const gchar* path) {
+static void legacy_tray_create(MyApplication* self) {
 #ifdef HAVE_XAPP
   self->xapp_icon = xapp_status_icon_new_with_name("org.bonitochat.BonitoChat");
-  xapp_status_icon_set_icon_name(self->xapp_icon, path);
   xapp_status_icon_set_secondary_menu(self->xapp_icon,
                                       GTK_MENU(self->tray_menu));
-  xapp_status_icon_set_visible(self->xapp_icon, TRUE);
   g_signal_connect(self->xapp_icon, "activate", G_CALLBACK(on_xapp_activate),
                    self);
-  return;
-#endif
-
+#else
   G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-  self->tray_icon = gtk_status_icon_new_from_file(path);
+  self->tray_icon = gtk_status_icon_new();
   gtk_status_icon_set_title(self->tray_icon, "BonitoChat");
-  gtk_status_icon_set_visible(self->tray_icon, TRUE);
   G_GNUC_END_IGNORE_DEPRECATIONS
 
   g_signal_connect(self->tray_icon, "activate", G_CALLBACK(on_tray_activate),
                    self);
   g_signal_connect(self->tray_icon, "popup-menu",
                    G_CALLBACK(on_tray_popup_menu), self);
+#endif
 }
 
-static void tray_set_icon(MyApplication* self, const gchar* path) {
+static void legacy_tray_update(MyApplication* self) {
 #ifdef HAVE_XAPP
   if (self->xapp_icon != nullptr) {
-    xapp_status_icon_set_icon_name(self->xapp_icon, path);
+    xapp_status_icon_set_icon_name(self->xapp_icon, self->tray_path);
+    xapp_status_icon_set_tooltip_text(self->xapp_icon, self->tray_tooltip);
     return;
   }
 #endif
@@ -228,25 +256,70 @@ static void tray_set_icon(MyApplication* self, const gchar* path) {
   }
 
   G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-  gtk_status_icon_set_from_file(self->tray_icon, path);
+  gtk_status_icon_set_from_file(self->tray_icon, self->tray_path);
+  gtk_status_icon_set_tooltip_text(self->tray_icon, self->tray_tooltip);
   G_GNUC_END_IGNORE_DEPRECATIONS
 }
 
-static void tray_set_tooltip(MyApplication* self, const gchar* tooltip) {
+static void legacy_tray_set_visible(MyApplication* self, gboolean visible) {
+  if (!legacy_tray_exists(self)) {
+    if (!visible) {
+      return;
+    }
+    legacy_tray_create(self);
+    legacy_tray_update(self);
+  }
+
 #ifdef HAVE_XAPP
   if (self->xapp_icon != nullptr) {
-    xapp_status_icon_set_tooltip_text(self->xapp_icon, tooltip);
+    xapp_status_icon_set_visible(self->xapp_icon, visible);
     return;
   }
 #endif
 
-  if (self->tray_icon == nullptr) {
+  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+  gtk_status_icon_set_visible(self->tray_icon, visible);
+  G_GNUC_END_IGNORE_DEPRECATIONS
+}
+
+static void on_notifier_available_changed(gboolean available,
+                                          gpointer user_data) {
+  legacy_tray_set_visible(MY_APPLICATION(user_data), !available);
+}
+
+static void tray_update(MyApplication* self, const gchar* icon,
+                        const gchar* tooltip) {
+  g_free(self->tray_path);
+  g_free(self->tray_tooltip);
+  self->tray_path = tray_icon_path(self, icon);
+  self->tray_tooltip = g_strdup(tooltip);
+
+  if (self->notifier != nullptr) {
+    status_notifier_set_icon(self->notifier, self->tray_path);
+    status_notifier_set_tooltip(self->notifier, self->tray_tooltip);
+  }
+  legacy_tray_update(self);
+}
+
+// StatusNotifierItem is what most desktops use and the only protocol working on
+// Wayland. The legacy icon is used while no StatusNotifierItem tray is running,
+// and on Cinnamon, which has native support for XApp icons.
+static void tray_create(MyApplication* self) {
+#ifdef HAVE_XAPP
+  const gchar* desktop = g_getenv("XDG_CURRENT_DESKTOP");
+  if (desktop != nullptr && g_strrstr(desktop, "Cinnamon") != nullptr) {
+    legacy_tray_set_visible(self, TRUE);
     return;
   }
+#endif
 
-  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-  gtk_status_icon_set_tooltip_text(self->tray_icon, tooltip);
-  G_GNUC_END_IGNORE_DEPRECATIONS
+  static const StatusNotifierCallbacks callbacks = {
+      on_notifier_activate, on_notifier_show, on_notifier_quit,
+      on_notifier_available_changed};
+  self->notifier =
+      status_notifier_new(APPLICATION_ID, "BonitoChat", &callbacks, self);
+  status_notifier_set_icon(self->notifier, self->tray_path);
+  status_notifier_set_tooltip(self->notifier, self->tray_tooltip);
 }
 
 static const gchar* map_string(FlValue* args, const gchar* key,
@@ -314,9 +387,9 @@ static void tray_init(MyApplication* self, FlValue* args) {
   const gchar* quit_label = map_string(args, "quitLabel", "Quit");
   const gchar* tooltip = map_string(args, "tooltip", "BonitoChat");
 
-  if (!tray_exists(self)) {
-    g_autofree gchar* path = tray_icon_path(self, "tray.png");
+  tray_update(self, "tray.png", tooltip);
 
+  if (self->tray_menu == nullptr) {
     self->tray_menu = gtk_menu_new();
     self->tray_show_item = gtk_menu_item_new_with_label(show_label);
     self->tray_quit_item = gtk_menu_item_new_with_label(quit_label);
@@ -331,20 +404,22 @@ static void tray_init(MyApplication* self, FlValue* args) {
     gtk_menu_shell_append(GTK_MENU_SHELL(self->tray_menu),
                           self->tray_quit_item);
     gtk_widget_show_all(self->tray_menu);
-    tray_create_icon(self, path);
+    tray_create(self);
   }
 
   gtk_menu_item_set_label(GTK_MENU_ITEM(self->tray_show_item), show_label);
   gtk_menu_item_set_label(GTK_MENU_ITEM(self->tray_quit_item), quit_label);
 
-  tray_set_tooltip(self, tooltip);
+  if (self->notifier != nullptr) {
+    status_notifier_set_labels(self->notifier, show_label, quit_label);
+  }
 
   self->tray_enabled = TRUE;
   finish_hidden_start(self);
 }
 
 static void tray_set_unread(MyApplication* self, FlValue* args) {
-  if (!tray_exists(self)) {
+  if (!self->tray_enabled) {
     return;
   }
 
@@ -356,10 +431,7 @@ static void tray_set_unread(MyApplication* self, FlValue* args) {
     icon = "tray.png";
   }
 
-  g_autofree gchar* path = tray_icon_path(self, icon);
-
-  tray_set_icon(self, path);
-  tray_set_tooltip(self, tooltip);
+  tray_update(self, icon, tooltip);
 }
 
 static void set_window_title(MyApplication* self, FlValue* args) {
@@ -493,6 +565,10 @@ static void my_application_activate(GApplication* application) {
   gtk_container_add(GTK_CONTAINER(window), GTK_WIDGET(view));
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
+  if (self->start_hidden) {
+    // handy_window shows the window while registering.
+    gtk_widget_hide(GTK_WIDGET(window));
+  }
 
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   self->tray_channel = fl_method_channel_new(
@@ -577,7 +653,10 @@ static void my_application_shutdown(GApplication* application) {
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
+  g_clear_pointer(&self->notifier, status_notifier_free);
   g_clear_pointer(&self->tray_icon_dir, g_free);
+  g_clear_pointer(&self->tray_path, g_free);
+  g_clear_pointer(&self->tray_tooltip, g_free);
   g_clear_object(&self->tray_channel);
   g_clear_object(&self->tray_icon);
 #ifdef HAVE_XAPP
@@ -599,6 +678,10 @@ static void my_application_init(MyApplication* self) {
 }
 
 MyApplication* my_application_new() {
+  // The program name becomes the Wayland app ID and the X11 window class.
+  // Desktops use it to find the .desktop file, and with it the window icon.
+  g_set_prgname(APPLICATION_ID);
+
   return MY_APPLICATION(g_object_new(my_application_get_type(),
                                      "application-id", APPLICATION_ID,
                                      "flags", G_APPLICATION_DEFAULT_FLAGS,
