@@ -2897,5 +2897,9 @@
         }
     },
     "startInTray": "Start in tray",
-    "startInTrayDescription": "Start hidden in the tray and only open the window from the tray icon"
+    "startInTrayDescription": "Start hidden in the tray and only open the window from the tray icon",
+    "addReaction": "Add reaction",
+    "@addReaction": {},
+    "copyText": "Copy text",
+    "@copyText": {}
 }

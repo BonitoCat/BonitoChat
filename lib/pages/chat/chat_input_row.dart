@@ -66,10 +66,6 @@ class ChatInputRow extends StatelessWidget {
       );
     }
 
-    final selectedTextButtonStyle = TextButton.styleFrom(
-      foregroundColor: theme.colorScheme.onTertiaryContainer,
-    );
-
     return RecordingViewModel(
       builder: (context, recordingViewModel) {
         if (recordingViewModel.isRecording) {
@@ -81,313 +77,227 @@ class ChatInputRow extends StatelessWidget {
         return Row(
           crossAxisAlignment: .end,
           mainAxisAlignment: .spaceBetween,
-          children: controller.selectMode
-              ? <Widget>[
-                  if (controller.selectedEvents.every(
-                    (event) => event.status == EventStatus.error,
-                  ))
-                    SizedBox(
-                      height: height,
-                      child: TextButton(
-                        style: TextButton.styleFrom(
-                          foregroundColor: theme.colorScheme.error,
+          children: <Widget>[
+            const SizedBox(width: 8),
+            AnimatedContainer(
+              duration: FluffyThemes.animationDuration,
+              curve: FluffyThemes.animationCurve,
+              width: textMessageOnly ? 0 : 48,
+              height: height,
+              alignment: Alignment.center,
+              decoration: const BoxDecoration(),
+              clipBehavior: Clip.hardEdge,
+              child: PopupMenuButton<AddPopupMenuActions>(
+                useRootNavigator: true,
+                icon: const Icon(Icons.add_circle_outline),
+                iconColor: theme.colorScheme.onPrimaryContainer,
+                onSelected: controller.onAddPopupMenuButtonSelected,
+                itemBuilder: (BuildContext context) => [
+                  if (PlatformInfos.isMobile)
+                    PopupMenuItem(
+                      value: AddPopupMenuActions.location,
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: theme.colorScheme.onPrimaryContainer,
+                          foregroundColor: theme.colorScheme.primaryContainer,
+                          child: const Icon(Icons.gps_fixed_outlined),
                         ),
-                        onPressed: controller.deleteErrorEventsAction,
-                        child: Row(
-                          children: <Widget>[
-                            const Icon(Icons.delete_forever_outlined),
-                            Text(L10n.of(context).delete),
-                          ],
+                        title: Text(L10n.of(context).shareLocation),
+                        contentPadding: const EdgeInsets.all(0),
+                      ),
+                    ),
+                  PopupMenuItem(
+                    value: AddPopupMenuActions.poll,
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: theme.colorScheme.onPrimaryContainer,
+                        foregroundColor: theme.colorScheme.primaryContainer,
+                        child: const Icon(Icons.poll_outlined),
+                      ),
+                      title: Text(L10n.of(context).startPoll),
+                      contentPadding: const EdgeInsets.all(0),
+                    ),
+                  ),
+                  PopupMenuDivider(),
+                  if (PlatformInfos.isMobile) ...[
+                    PopupMenuItem(
+                      value: AddPopupMenuActions.videoCamera,
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: theme.colorScheme.onPrimaryContainer,
+                          foregroundColor: theme.colorScheme.primaryContainer,
+                          child: const Icon(Icons.videocam_outlined),
+                        ),
+                        title: Text(L10n.of(context).recordAVideo),
+                        contentPadding: const EdgeInsets.all(0),
+                      ),
+                    ),
+                    PopupMenuItem(
+                      value: AddPopupMenuActions.photoCamera,
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: theme.colorScheme.onPrimaryContainer,
+                          foregroundColor: theme.colorScheme.primaryContainer,
+                          child: const Icon(Icons.camera_alt_outlined),
+                        ),
+                        title: Text(L10n.of(context).takeAPhoto),
+                        contentPadding: const EdgeInsets.all(0),
+                      ),
+                    ),
+                    PopupMenuDivider(),
+                  ],
+                  PopupMenuItem(
+                    value: AddPopupMenuActions.video,
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: theme.colorScheme.onPrimaryContainer,
+                        foregroundColor: theme.colorScheme.primaryContainer,
+                        child: const Icon(Icons.movie_outlined),
+                      ),
+                      title: Text(L10n.of(context).sendVideo),
+                      contentPadding: const EdgeInsets.all(0),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: AddPopupMenuActions.image,
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: theme.colorScheme.onPrimaryContainer,
+                        foregroundColor: theme.colorScheme.primaryContainer,
+                        child: const Icon(Icons.image_outlined),
+                      ),
+                      title: Text(L10n.of(context).sendImage),
+                      contentPadding: const EdgeInsets.all(0),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: AddPopupMenuActions.file,
+                    child: ListTile(
+                      leading: CircleAvatar(
+                        backgroundColor: theme.colorScheme.onPrimaryContainer,
+                        foregroundColor: theme.colorScheme.primaryContainer,
+                        child: const Icon(Icons.attachment_outlined),
+                      ),
+                      title: Text(L10n.of(context).sendFile),
+                      contentPadding: const EdgeInsets.all(0),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (!emojiOnRight) emojiButton,
+            if (Matrix.of(context).isMultiAccount &&
+                Matrix.of(context).hasComplexBundles &&
+                Matrix.of(context).currentBundle!.length > 1)
+              Container(
+                height: height,
+                width: 48,
+                alignment: Alignment.center,
+                child: _ChatAccountPicker(controller),
+              ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 2.0),
+                child: InputBar(
+                  room: controller.room,
+                  minLines: 1,
+                  maxLines: 8,
+                  autofocus: !PlatformInfos.isMobile,
+                  keyboardType: TextInputType.multiline,
+                  textInputAction:
+                      AppSettings.sendOnEnter.value == true &&
+                          PlatformInfos.isMobile
+                      ? TextInputAction.send
+                      : null,
+                  onSubmitted: controller.onInputBarSubmitted,
+                  onSubmitImage: controller.sendImageFromClipBoard,
+                  focusNode: controller.inputFocus,
+                  controller: controller.sendController,
+                  decoration: InputDecoration(
+                    contentPadding: const EdgeInsets.only(
+                      left: 6.0,
+                      right: 6.0,
+                      bottom: 6.0,
+                      top: 3.0,
+                    ),
+                    counter: const SizedBox.shrink(),
+                    hintText: controller.room.encrypted
+                        ? L10n.of(context).encryptedMessage
+                        : L10n.of(context).unencryptedMessage,
+                    hintMaxLines: 1,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    filled: false,
+                  ),
+                  onChanged: controller.onInputBarChanged,
+                  suggestionEmojis:
+                      getDefaultEmojiLocale(
+                        AppSettings.emojiSuggestionLocale.value.isNotEmpty
+                            ? Locale(AppSettings.emojiSuggestionLocale.value)
+                            : Localizations.localeOf(context),
+                      ).fold(
+                        [],
+                        (emojis, category) => emojis..addAll(category.emoji),
+                      ),
+                ),
+              ),
+            ),
+            if (emojiOnRight) emojiButton,
+            Container(
+              height: height,
+              width: height,
+              alignment: Alignment.center,
+              child:
+                  PlatformInfos.platformCanRecord &&
+                      !controller.sendController.text.isNotEmpty &&
+                      controller.attachments.isEmpty &&
+                      controller.editEvent == null
+                  ? HoverBuilder(
+                      builder: (context, hovered) => IconButton(
+                        tooltip: L10n.of(context).voiceMessage,
+                        onPressed: hovered
+                            ? () => recordingViewModel.startRecording(
+                                controller.room,
+                              )
+                            : () => ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  margin: EdgeInsets.only(
+                                    bottom: height + 16,
+                                    left: 16,
+                                    right: 16,
+                                    top: 16,
+                                  ),
+                                  showCloseIcon: true,
+                                  content: Text(
+                                    L10n.of(
+                                      context,
+                                    ).longPressToRecordVoiceMessage,
+                                  ),
+                                ),
+                              ),
+                        onLongPress: () =>
+                            recordingViewModel.startRecording(controller.room),
+                        style: IconButton.styleFrom(
+                          backgroundColor: theme.bubbleColor,
+                          foregroundColor: theme.onBubbleColor,
+                        ),
+                        icon: Icon(
+                          hovered ? Icons.mic : Icons.mic_none_outlined,
                         ),
                       ),
                     )
-                  else
-                    SizedBox(
-                      height: height,
-                      child: TextButton(
-                        style: selectedTextButtonStyle,
-                        onPressed: controller.forwardEventsAction,
-                        child: Row(
-                          children: <Widget>[
-                            const Icon(Icons.keyboard_arrow_left_outlined),
-                            Text(L10n.of(context).forward),
-                          ],
-                        ),
+                  : IconButton(
+                      key: Key('send_button'),
+                      tooltip: L10n.of(context).send,
+                      onPressed: controller.send,
+                      style: IconButton.styleFrom(
+                        backgroundColor: theme.bubbleColor,
+                        foregroundColor: theme.onBubbleColor,
                       ),
+                      icon: const Icon(Icons.send_outlined),
                     ),
-                  controller.selectedEvents.length == 1
-                      ? controller.selectedEvents.first
-                                .getDisplayEvent(controller.timeline!)
-                                .status
-                                .isSent
-                            ? SizedBox(
-                                height: height,
-                                child: TextButton(
-                                  style: selectedTextButtonStyle,
-                                  onPressed: controller.replyAction,
-                                  child: Row(
-                                    children: <Widget>[
-                                      Text(L10n.of(context).reply),
-                                      const Icon(Icons.keyboard_arrow_right),
-                                    ],
-                                  ),
-                                ),
-                              )
-                            : SizedBox(
-                                height: height,
-                                child: TextButton(
-                                  style: selectedTextButtonStyle,
-                                  onPressed: controller.sendAgainAction,
-                                  child: Row(
-                                    children: <Widget>[
-                                      Text(L10n.of(context).tryToSendAgain),
-                                      const SizedBox(width: 4),
-                                      const Icon(Icons.send_outlined, size: 16),
-                                    ],
-                                  ),
-                                ),
-                              )
-                      : const SizedBox.shrink(),
-                ]
-              : <Widget>[
-                  const SizedBox(width: 8),
-                  AnimatedContainer(
-                    duration: FluffyThemes.animationDuration,
-                    curve: FluffyThemes.animationCurve,
-                    width: textMessageOnly ? 0 : 48,
-                    height: height,
-                    alignment: Alignment.center,
-                    decoration: const BoxDecoration(),
-                    clipBehavior: Clip.hardEdge,
-                    child: PopupMenuButton<AddPopupMenuActions>(
-                      useRootNavigator: true,
-                      icon: const Icon(Icons.add_circle_outline),
-                      iconColor: theme.colorScheme.onPrimaryContainer,
-                      onSelected: controller.onAddPopupMenuButtonSelected,
-                      itemBuilder: (BuildContext context) => [
-                        if (PlatformInfos.isMobile)
-                          PopupMenuItem(
-                            value: AddPopupMenuActions.location,
-                            child: ListTile(
-                              leading: CircleAvatar(
-                                backgroundColor:
-                                    theme.colorScheme.onPrimaryContainer,
-                                foregroundColor:
-                                    theme.colorScheme.primaryContainer,
-                                child: const Icon(Icons.gps_fixed_outlined),
-                              ),
-                              title: Text(L10n.of(context).shareLocation),
-                              contentPadding: const EdgeInsets.all(0),
-                            ),
-                          ),
-                        PopupMenuItem(
-                          value: AddPopupMenuActions.poll,
-                          child: ListTile(
-                            leading: CircleAvatar(
-                              backgroundColor:
-                                  theme.colorScheme.onPrimaryContainer,
-                              foregroundColor:
-                                  theme.colorScheme.primaryContainer,
-                              child: const Icon(Icons.poll_outlined),
-                            ),
-                            title: Text(L10n.of(context).startPoll),
-                            contentPadding: const EdgeInsets.all(0),
-                          ),
-                        ),
-                        PopupMenuDivider(),
-                        if (PlatformInfos.isMobile) ...[
-                          PopupMenuItem(
-                            value: AddPopupMenuActions.videoCamera,
-                            child: ListTile(
-                              leading: CircleAvatar(
-                                backgroundColor:
-                                    theme.colorScheme.onPrimaryContainer,
-                                foregroundColor:
-                                    theme.colorScheme.primaryContainer,
-                                child: const Icon(Icons.videocam_outlined),
-                              ),
-                              title: Text(L10n.of(context).recordAVideo),
-                              contentPadding: const EdgeInsets.all(0),
-                            ),
-                          ),
-                          PopupMenuItem(
-                            value: AddPopupMenuActions.photoCamera,
-                            child: ListTile(
-                              leading: CircleAvatar(
-                                backgroundColor:
-                                    theme.colorScheme.onPrimaryContainer,
-                                foregroundColor:
-                                    theme.colorScheme.primaryContainer,
-                                child: const Icon(Icons.camera_alt_outlined),
-                              ),
-                              title: Text(L10n.of(context).takeAPhoto),
-                              contentPadding: const EdgeInsets.all(0),
-                            ),
-                          ),
-                          PopupMenuDivider(),
-                        ],
-                        PopupMenuItem(
-                          value: AddPopupMenuActions.video,
-                          child: ListTile(
-                            leading: CircleAvatar(
-                              backgroundColor:
-                                  theme.colorScheme.onPrimaryContainer,
-                              foregroundColor:
-                                  theme.colorScheme.primaryContainer,
-                              child: const Icon(Icons.movie_outlined),
-                            ),
-                            title: Text(L10n.of(context).sendVideo),
-                            contentPadding: const EdgeInsets.all(0),
-                          ),
-                        ),
-                        PopupMenuItem(
-                          value: AddPopupMenuActions.image,
-                          child: ListTile(
-                            leading: CircleAvatar(
-                              backgroundColor:
-                                  theme.colorScheme.onPrimaryContainer,
-                              foregroundColor:
-                                  theme.colorScheme.primaryContainer,
-                              child: const Icon(Icons.image_outlined),
-                            ),
-                            title: Text(L10n.of(context).sendImage),
-                            contentPadding: const EdgeInsets.all(0),
-                          ),
-                        ),
-                        PopupMenuItem(
-                          value: AddPopupMenuActions.file,
-                          child: ListTile(
-                            leading: CircleAvatar(
-                              backgroundColor:
-                                  theme.colorScheme.onPrimaryContainer,
-                              foregroundColor:
-                                  theme.colorScheme.primaryContainer,
-                              child: const Icon(Icons.attachment_outlined),
-                            ),
-                            title: Text(L10n.of(context).sendFile),
-                            contentPadding: const EdgeInsets.all(0),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (!emojiOnRight) emojiButton,
-                  if (Matrix.of(context).isMultiAccount &&
-                      Matrix.of(context).hasComplexBundles &&
-                      Matrix.of(context).currentBundle!.length > 1)
-                    Container(
-                      height: height,
-                      width: 48,
-                      alignment: Alignment.center,
-                      child: _ChatAccountPicker(controller),
-                    ),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2.0),
-                      child: InputBar(
-                        room: controller.room,
-                        minLines: 1,
-                        maxLines: 8,
-                        autofocus: !PlatformInfos.isMobile,
-                        keyboardType: TextInputType.multiline,
-                        textInputAction:
-                            AppSettings.sendOnEnter.value == true &&
-                                PlatformInfos.isMobile
-                            ? TextInputAction.send
-                            : null,
-                        onSubmitted: controller.onInputBarSubmitted,
-                        onSubmitImage: controller.sendImageFromClipBoard,
-                        focusNode: controller.inputFocus,
-                        controller: controller.sendController,
-                        decoration: InputDecoration(
-                          contentPadding: const EdgeInsets.only(
-                            left: 6.0,
-                            right: 6.0,
-                            bottom: 6.0,
-                            top: 3.0,
-                          ),
-                          counter: const SizedBox.shrink(),
-                          hintText: controller.room.encrypted
-                              ? L10n.of(context).encryptedMessage
-                              : L10n.of(context).unencryptedMessage,
-                          hintMaxLines: 1,
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          filled: false,
-                        ),
-                        onChanged: controller.onInputBarChanged,
-                        suggestionEmojis:
-                            getDefaultEmojiLocale(
-                              AppSettings.emojiSuggestionLocale.value.isNotEmpty
-                                  ? Locale(
-                                      AppSettings.emojiSuggestionLocale.value,
-                                    )
-                                  : Localizations.localeOf(context),
-                            ).fold(
-                              [],
-                              (emojis, category) =>
-                                  emojis..addAll(category.emoji),
-                            ),
-                      ),
-                    ),
-                  ),
-                  if (emojiOnRight) emojiButton,
-                  Container(
-                    height: height,
-                    width: height,
-                    alignment: Alignment.center,
-                    child:
-                        PlatformInfos.platformCanRecord &&
-                            !controller.sendController.text.isNotEmpty &&
-                            controller.attachments.isEmpty &&
-                            controller.editEvent == null
-                        ? HoverBuilder(
-                            builder: (context, hovered) => IconButton(
-                              tooltip: L10n.of(context).voiceMessage,
-                              onPressed: hovered
-                                  ? () => recordingViewModel.startRecording(
-                                      controller.room,
-                                    )
-                                  : () => ScaffoldMessenger.of(context)
-                                        .showSnackBar(
-                                          SnackBar(
-                                            margin: EdgeInsets.only(
-                                              bottom: height + 16,
-                                              left: 16,
-                                              right: 16,
-                                              top: 16,
-                                            ),
-                                            showCloseIcon: true,
-                                            content: Text(
-                                              L10n.of(
-                                                context,
-                                              ).longPressToRecordVoiceMessage,
-                                            ),
-                                          ),
-                                        ),
-                              onLongPress: () => recordingViewModel
-                                  .startRecording(controller.room),
-                              style: IconButton.styleFrom(
-                                backgroundColor: theme.bubbleColor,
-                                foregroundColor: theme.onBubbleColor,
-                              ),
-                              icon: Icon(
-                                hovered ? Icons.mic : Icons.mic_none_outlined,
-                              ),
-                            ),
-                          )
-                        : IconButton(
-                            key: Key('send_button'),
-                            tooltip: L10n.of(context).send,
-                            onPressed: controller.send,
-                            style: IconButton.styleFrom(
-                              backgroundColor: theme.bubbleColor,
-                              foregroundColor: theme.onBubbleColor,
-                            ),
-                            icon: const Icon(Icons.send_outlined),
-                          ),
-                  ),
-                ],
+            ),
+          ],
         );
       },
     );

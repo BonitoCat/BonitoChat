@@ -6,17 +6,14 @@
 import 'dart:ui' as ui;
 
 import 'package:collection/collection.dart';
-import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
 import 'package:fluffychat/config/setting_keys.dart';
 import 'package:fluffychat/config/themes.dart';
 import 'package:fluffychat/l10n/l10n.dart';
-import 'package:fluffychat/utils/adaptive_bottom_sheet.dart';
 import 'package:fluffychat/utils/date_time_extension.dart';
 import 'package:fluffychat/utils/file_description.dart';
 import 'package:fluffychat/utils/matrix_sdk_extensions/matrix_locals.dart';
 import 'package:fluffychat/utils/string_color.dart';
 import 'package:fluffychat/widgets/avatar.dart';
-import 'package:fluffychat/widgets/hover_builder.dart';
 import 'package:fluffychat/widgets/matrix.dart';
 import 'package:fluffychat/widgets/member_actions_popup_menu_button.dart';
 import 'package:flutter/gestures.dart' show kPrimaryMouseButton;
@@ -25,7 +22,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:matrix/matrix.dart';
 
 import '../../../config/app_config.dart';
-import '../sticker_picker_dialog.dart';
+import 'message_actions.dart';
 import 'message_content.dart';
 import 'message_reactions.dart';
 import 'reply_content.dart';
@@ -39,16 +36,12 @@ class Message extends StatelessWidget {
   final Event? nextEvent;
   final Event? previousEvent;
   final bool displayReadMarker;
-  final void Function(Event) onSelect;
   final void Function(Event) onInfoTab;
   final void Function(String) scrollToEventId;
   final void Function() onSwipe;
   final void Function() onMention;
-  final void Function() onEdit;
+  final MessageActionDelegate? actions;
   final void Function(String eventId)? enterThread;
-  final bool longPressSelect;
-  final bool selected;
-  final bool singleSelected;
   final Timeline timeline;
   final bool highlightMarker;
   final bool animateIn;
@@ -66,17 +59,13 @@ class Message extends StatelessWidget {
     this.nextEvent,
     this.previousEvent,
     this.displayReadMarker = false,
-    this.longPressSelect = false,
     required this.bigEmojis,
     this.readBy = const <User>[],
     this.showSentMarker = false,
-    required this.onSelect,
     required this.onInfoTab,
     required this.scrollToEventId,
     required this.onSwipe,
-    this.selected = false,
-    required this.onEdit,
-    required this.singleSelected,
+    this.actions,
     required this.timeline,
     this.highlightMarker = false,
     this.animateIn = false,
@@ -113,12 +102,11 @@ class Message extends StatelessWidget {
 
     final client = Matrix.of(context).client;
     final ownMessage = event.senderId == client.userID;
-    final bool showHoverActions = FluffyThemes.isCompact && !longPressSelect;
+    final bool showHoverActions = FluffyThemes.isCompact;
     final bool canReply =
         showHoverActions &&
         !event.redacted &&
         event.room.canSendDefaultMessages;
-    final double replyGutter = showHoverActions ? 96.0 : 0.0;
     final bool discord = FluffyThemes.discordStyle;
     final bool alignRight = ownMessage && !discord;
     final alignment = alignRight ? Alignment.topRight : Alignment.topLeft;
@@ -189,25 +177,6 @@ class Message extends StatelessWidget {
           : theme.bubbleColor;
     }
 
-    final sentReactions = <String>{};
-    if (singleSelected) {
-      sentReactions.addAll(
-        event
-            .aggregatedEvents(timeline, RelationshipTypes.reaction)
-            .where(
-              (event) =>
-                  event.senderId == event.room.client.userID &&
-                  event.type == 'm.reaction',
-            )
-            .map(
-              (event) => event.content
-                  .tryGetMap<String, Object?>('m.relates_to')
-                  ?.tryGet<String>('key'),
-            )
-            .whereType<String>(),
-      );
-    }
-
     final hasReactions = event.hasAggregatedEvents(
       timeline,
       RelationshipTypes.reaction,
@@ -221,9 +190,6 @@ class Message extends StatelessWidget {
       timeline,
       RelationshipTypes.edit,
     );
-
-    final showReactionPicker =
-        singleSelected && event.room.canSendDefaultMessages;
 
     final enterThread = this.enterThread;
     final sender = event.senderFromMemoryOrFallback;
@@ -258,7 +224,9 @@ class Message extends StatelessWidget {
             mainAxisSize: .min,
             crossAxisAlignment: alignRight ? .end : .start,
             children: <Widget>[
-              HoverBuilder(
+              MessageHoverActions(
+                event: event,
+                delegate: actions,
                 builder: (context, hovered) => Listener(
                   onPointerDown: (PointerDownEvent pointerEvent) {
                     if (!canReply) return;
@@ -289,7 +257,6 @@ class Message extends StatelessWidget {
                         right: 0,
                         child: InkWell(
                           hoverColor: Colors.transparent,
-                          enableFeedback: !selected,
                           onTap: null,
                           borderRadius: BorderRadius.circular(
                             showHoverActions ? 0 : AppConfig.borderRadius / 2,
@@ -298,7 +265,7 @@ class Message extends StatelessWidget {
                             borderRadius: BorderRadius.circular(
                               showHoverActions ? 0 : AppConfig.borderRadius / 2,
                             ),
-                            color: selected || highlightMarker
+                            color: highlightMarker
                                 ? theme.colorScheme.secondaryContainer
                                       .withAlpha(128)
                                 : hovered && showHoverActions
@@ -310,28 +277,13 @@ class Message extends StatelessWidget {
                       Padding(
                         padding: EdgeInsets.only(
                           left: showHoverActions ? 12.0 : 0.0,
-                          right: replyGutter,
+                          right: 0.0,
                         ),
                         child: Row(
                           crossAxisAlignment: .start,
                           mainAxisAlignment: rowMainAxisAlignment,
                           children: [
-                            if (longPressSelect && !event.redacted)
-                              SizedBox(
-                                height: avatarSize,
-                                width: avatarSize,
-                                child: IconButton(
-                                  padding: EdgeInsets.zero,
-                                  tooltip: L10n.of(context).select,
-                                  icon: Icon(
-                                    selected
-                                        ? Icons.check_circle
-                                        : Icons.circle_outlined,
-                                  ),
-                                  onPressed: () => onSelect(event),
-                                ),
-                              )
-                            else if (nextEventSameSender && discord)
+                            if (nextEventSameSender && discord)
                               SizedBox(
                                 width: avatarSize,
                                 child: hovered && event.status.isSent
@@ -505,9 +457,6 @@ class Message extends StatelessWidget {
                                     alignment: alignment,
                                     padding: EdgeInsets.only(left: 8.0),
                                     child: GestureDetector(
-                                      onSecondaryTap: event.redacted
-                                          ? null
-                                          : () => onSelect(event),
                                       onDoubleTap:
                                           AppSettings.doubleTapToReact.value &&
                                               event.room.canSendDefaultMessages
@@ -548,12 +497,13 @@ class Message extends StatelessWidget {
                                               }
                                             }
                                           : null,
-                                      onLongPress: longPressSelect
+                                      onLongPress: actions == null
                                           ? null
-                                          : () {
-                                              HapticFeedback.heavyImpact();
-                                              onSelect(event);
-                                            },
+                                          : () => showMessageActionsSheet(
+                                              context,
+                                              event,
+                                              actions!,
+                                            ),
                                       child: _AnimateIn(
                                         key: ValueKey(
                                           event.transactionId ?? event.eventId,
@@ -685,7 +635,7 @@ class Message extends StatelessWidget {
                                                     onInfoTab: onInfoTab,
                                                     borderRadius: borderRadius,
                                                     timeline: timeline,
-                                                    selected: selected,
+                                                    selected: false,
                                                     bigEmojis: bigEmojis,
                                                   ),
                                                 ],
@@ -727,10 +677,9 @@ class Message extends StatelessWidget {
                                       if (!discord &&
                                           event.status.isSent &&
                                           (displayTime ||
-                                              !previousEventSameSender ||
-                                              selected))
+                                              !previousEventSameSender))
                                         Text(
-                                          ' ${selected ? event.originServerTs.localizedDetailedTime(context) : event.originServerTs.localizedTimeOfDay(context)}',
+                                          ' ${event.originServerTs.localizedTimeOfDay(context)}',
                                           style: TextStyle(
                                             color: eventStateTextColor,
                                             fontSize: 11,
@@ -757,22 +706,10 @@ class Message extends StatelessWidget {
                                           ' ',
                                           style: TextStyle(fontSize: 11),
                                         ),
-                                        Text(
-                                          L10n.of(context).couldNotBeSent,
-                                          style: TextStyle(
-                                            fontSize: 11,
-                                            color: theme.colorScheme.error,
-                                            shadows: wallpaperTextShadow,
-                                          ),
-                                        ),
-                                        Text(
-                                          ' ',
-                                          style: TextStyle(fontSize: 11),
-                                        ),
-                                        Icon(
-                                          Icons.error_outlined,
-                                          size: 14,
-                                          color: theme.colorScheme.error,
+                                        _FailedEventActions(
+                                          event: event,
+                                          onRetry: actions?.resendFailedEvent,
+                                          onDelete: actions?.deleteFailedEvent,
                                           shadows: wallpaperTextShadow,
                                         ),
                                       ],
@@ -811,219 +748,6 @@ class Message extends StatelessWidget {
                                       ],
                                     ],
                                   ),
-                                  Align(
-                                    alignment: alignRight
-                                        ? Alignment.bottomRight
-                                        : Alignment.bottomLeft,
-                                    child: AnimatedSize(
-                                      duration: FluffyThemes.animationDuration,
-                                      curve: FluffyThemes.animationCurve,
-                                      child: showReactionPicker
-                                          ? Padding(
-                                              padding: const EdgeInsets.all(
-                                                4.0,
-                                              ),
-                                              child: Material(
-                                                elevation: 4,
-                                                borderRadius:
-                                                    BorderRadius.circular(
-                                                      AppConfig.borderRadius,
-                                                    ),
-                                                shadowColor: theme
-                                                    .colorScheme
-                                                    .surface
-                                                    .withAlpha(128),
-                                                child: SingleChildScrollView(
-                                                  scrollDirection:
-                                                      Axis.horizontal,
-                                                  child: Row(
-                                                    mainAxisSize: .min,
-                                                    children: [
-                                                      ...AppConfig.defaultReactions.map(
-                                                        (emoji) => IconButton(
-                                                          padding:
-                                                              EdgeInsets.zero,
-                                                          icon: Center(
-                                                            child: Opacity(
-                                                              opacity:
-                                                                  sentReactions
-                                                                      .contains(
-                                                                        emoji,
-                                                                      )
-                                                                  ? 0.33
-                                                                  : 1,
-                                                              child: Text(
-                                                                emoji,
-                                                                style:
-                                                                    const TextStyle(
-                                                                      fontSize:
-                                                                          20,
-                                                                    ),
-                                                                textAlign:
-                                                                    TextAlign
-                                                                        .center,
-                                                              ),
-                                                            ),
-                                                          ),
-                                                          onPressed:
-                                                              sentReactions
-                                                                  .contains(
-                                                                    emoji,
-                                                                  )
-                                                              ? null
-                                                              : () {
-                                                                  onSelect(
-                                                                    event,
-                                                                  );
-                                                                  event.room
-                                                                      .sendReaction(
-                                                                        event
-                                                                            .eventId,
-                                                                        emoji,
-                                                                      );
-                                                                },
-                                                        ),
-                                                      ),
-                                                      IconButton(
-                                                        icon: const Icon(
-                                                          Icons
-                                                              .add_reaction_outlined,
-                                                        ),
-                                                        tooltip: L10n.of(
-                                                          context,
-                                                        ).customReaction,
-                                                        onPressed: () async {
-                                                          final emoji = await showAdaptiveBottomSheet<String>(
-                                                            context: context,
-                                                            builder: (context) => Scaffold(
-                                                              appBar: AppBar(
-                                                                title: Text(
-                                                                  L10n.of(
-                                                                    context,
-                                                                  ).customReaction,
-                                                                ),
-                                                                leading: CloseButton(
-                                                                  onPressed: () =>
-                                                                      Navigator.of(
-                                                                        context,
-                                                                      ).pop(
-                                                                        null,
-                                                                      ),
-                                                                ),
-                                                              ),
-                                                              body: SizedBox(
-                                                                height: double
-                                                                    .infinity,
-                                                                child: DefaultTabController(
-                                                                  length: 2,
-                                                                  child: Column(
-                                                                    children: [
-                                                                      TabBar(
-                                                                        tabs: [
-                                                                          Tab(
-                                                                            text: L10n.of(
-                                                                              context,
-                                                                            ).emojis,
-                                                                          ),
-                                                                          Tab(
-                                                                            text: L10n.of(
-                                                                              context,
-                                                                            ).stickers,
-                                                                          ),
-                                                                        ],
-                                                                      ),
-                                                                      Expanded(
-                                                                        child: TabBarView(
-                                                                          children: [
-                                                                            EmojiPicker(
-                                                                              onEmojiSelected:
-                                                                                  (
-                                                                                    _,
-                                                                                    emoji,
-                                                                                  ) =>
-                                                                                      Navigator.of(
-                                                                                        context,
-                                                                                      ).pop(
-                                                                                        emoji.emoji,
-                                                                                      ),
-                                                                              config: Config(
-                                                                                locale: Localizations.localeOf(
-                                                                                  context,
-                                                                                ),
-                                                                                emojiViewConfig: const EmojiViewConfig(
-                                                                                  backgroundColor: Colors.transparent,
-                                                                                ),
-                                                                                bottomActionBarConfig: const BottomActionBarConfig(
-                                                                                  enabled: false,
-                                                                                ),
-                                                                                categoryViewConfig: CategoryViewConfig(
-                                                                                  initCategory: Category.SMILEYS,
-                                                                                  backspaceColor: theme.colorScheme.primary,
-                                                                                  iconColor: theme.colorScheme.primary.withAlpha(
-                                                                                    128,
-                                                                                  ),
-                                                                                  iconColorSelected: theme.colorScheme.primary,
-                                                                                  indicatorColor: theme.colorScheme.primary,
-                                                                                  backgroundColor: theme.colorScheme.surface,
-                                                                                ),
-                                                                                skinToneConfig: SkinToneConfig(
-                                                                                  dialogBackgroundColor: Color.lerp(
-                                                                                    theme.colorScheme.surface,
-                                                                                    theme.colorScheme.primaryContainer,
-                                                                                    0.75,
-                                                                                  )!,
-                                                                                  indicatorColor: theme.colorScheme.onSurface,
-                                                                                ),
-                                                                              ),
-                                                                            ),
-                                                                            StickerPickerDialog(
-                                                                              room: event.room,
-                                                                              usage: ImagePackUsage.emoticon,
-                                                                              onSelected:
-                                                                                  (
-                                                                                    sticker,
-                                                                                  ) =>
-                                                                                      Navigator.of(
-                                                                                        context,
-                                                                                      ).pop(
-                                                                                        sticker.url.toString(),
-                                                                                      ),
-                                                                            ),
-                                                                          ],
-                                                                        ),
-                                                                      ),
-                                                                    ],
-                                                                  ),
-                                                                ),
-                                                              ),
-                                                            ),
-                                                          );
-                                                          if (emoji == null) {
-                                                            return;
-                                                          }
-                                                          if (sentReactions
-                                                              .contains(
-                                                                emoji,
-                                                              )) {
-                                                            return;
-                                                          }
-                                                          onSelect(event);
-
-                                                          await event.room
-                                                              .sendReaction(
-                                                                event.eventId,
-                                                                emoji,
-                                                              );
-                                                        },
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ),
-                                            )
-                                          : const SizedBox.shrink(),
-                                    ),
-                                  ),
                                 ],
                               ),
                             ),
@@ -1040,26 +764,6 @@ class Message extends StatelessWidget {
                                 ownMessage &&
                                 event.status == EventStatus.sending,
                             sent: showSentMarker,
-                          ),
-                        ),
-                      if (hovered && canReply)
-                        Positioned(
-                          top: 0,
-                          bottom: 0,
-                          right: 4,
-                          child: Center(
-                            child: IconButton(
-                              tooltip: L10n.of(context).reply,
-                              visualDensity: VisualDensity.compact,
-                              iconSize: 18,
-                              style: IconButton.styleFrom(
-                                backgroundColor:
-                                    theme.colorScheme.surfaceContainerHighest,
-                                foregroundColor: theme.colorScheme.onSurface,
-                              ),
-                              icon: const Icon(Icons.reply_outlined),
-                              onPressed: onSwipe,
-                            ),
                           ),
                         ),
                     ],
@@ -1330,6 +1034,93 @@ class _ReadReceiptMarker extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+enum _FailedEventAction { retry, delete }
+
+class _FailedEventActions extends StatelessWidget {
+  final Event event;
+  final void Function(Event)? onRetry;
+  final void Function(Event)? onDelete;
+  final List<Shadow>? shadows;
+
+  const _FailedEventActions({
+    required this.event,
+    required this.onRetry,
+    required this.onDelete,
+    required this.shadows,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final L10n l10n = L10n.of(context);
+    final Widget label = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          l10n.couldNotBeSent,
+          style: TextStyle(
+            fontSize: 11,
+            color: theme.colorScheme.error,
+            shadows: shadows,
+          ),
+        ),
+        const Text(' ', style: TextStyle(fontSize: 11)),
+        Icon(
+          Icons.error_outlined,
+          size: 14,
+          color: theme.colorScheme.error,
+          shadows: shadows,
+        ),
+      ],
+    );
+    if (onRetry == null && onDelete == null) return label;
+
+    return PopupMenuButton<_FailedEventAction>(
+      tooltip: l10n.tryToSendAgain,
+      padding: EdgeInsets.zero,
+      onSelected: (_FailedEventAction action) {
+        switch (action) {
+          case _FailedEventAction.retry:
+            onRetry?.call(event);
+          case _FailedEventAction.delete:
+            onDelete?.call(event);
+        }
+      },
+      itemBuilder: (BuildContext context) => [
+        if (onRetry != null)
+          PopupMenuItem<_FailedEventAction>(
+            value: _FailedEventAction.retry,
+            child: Row(
+              children: [
+                const Icon(Icons.send_outlined),
+                const SizedBox(width: 12),
+                Text(l10n.tryToSendAgain),
+              ],
+            ),
+          ),
+        if (onDelete != null)
+          PopupMenuItem<_FailedEventAction>(
+            value: _FailedEventAction.delete,
+            child: Row(
+              children: [
+                Icon(
+                  Icons.delete_forever_outlined,
+                  color: theme.colorScheme.error,
+                ),
+                const SizedBox(width: 12),
+                Text(
+                  l10n.delete,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              ],
+            ),
+          ),
+      ],
+      child: MouseRegion(cursor: SystemMouseCursors.click, child: label),
     );
   }
 }

@@ -23,14 +23,6 @@ class ChatAppBarTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final room = controller.room;
-    if (controller.selectedEvents.isNotEmpty) {
-      return Text(
-        controller.selectedEvents.length.toString(),
-        style: TextStyle(
-          color: Theme.of(context).colorScheme.onTertiaryContainer,
-        ),
-      );
-    }
     return InkWell(
       mouseCursor: SystemMouseCursors.click,
       borderRadius: BorderRadius.circular(8),

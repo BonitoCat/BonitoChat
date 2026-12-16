@@ -28,8 +28,6 @@ import '../../utils/stream_extension.dart';
 import 'chat_emoji_picker.dart';
 import 'chat_input_row.dart';
 
-enum _EventContextAction { info, report }
-
 class ChatView extends StatelessWidget {
   final ChatController controller;
 
@@ -46,15 +44,10 @@ class ChatView extends StatelessWidget {
     final accountConfig = Matrix.of(context).client.applicationAccountConfig;
 
     return PopScope(
-      canPop:
-          controller.selectedEvents.isEmpty &&
-          !controller.showEmojiPicker &&
-          controller.activeThreadId == null,
+      canPop: !controller.showEmojiPicker && controller.activeThreadId == null,
       onPopInvokedWithResult: (pop, _) async {
         if (pop) return;
-        if (controller.selectedEvents.isNotEmpty) {
-          controller.clearSelectedEvents();
-        } else if (controller.showEmojiPicker) {
+        if (controller.showEmojiPicker) {
           controller.emojiPickerAction();
         } else if (controller.activeThreadId != null) {
           controller.closeThread();
@@ -88,25 +81,11 @@ class ChatView extends StatelessWidget {
                         bottom: BorderSide(color: theme.dividerColor, width: 1),
                       )
                     : null,
-                actionsIconTheme: IconThemeData(
-                  color: controller.selectedEvents.isEmpty
-                      ? null
-                      : theme.colorScheme.onTertiaryContainer,
-                ),
-                backgroundColor: controller.selectedEvents.isEmpty
-                    ? controller.activeThreadId != null
-                          ? theme.colorScheme.secondaryContainer
-                          : theme.colorScheme.surface.withAlpha(240)
-                    : theme.colorScheme.tertiaryContainer,
+                backgroundColor: controller.activeThreadId != null
+                    ? theme.colorScheme.secondaryContainer
+                    : theme.colorScheme.surface.withAlpha(240),
                 automaticallyImplyLeading: false,
-                leading: controller.selectMode
-                    ? IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: controller.clearSelectedEvents,
-                        tooltip: L10n.of(context).close,
-                        color: theme.colorScheme.onTertiaryContainer,
-                      )
-                    : activeThreadId != null
+                leading: activeThreadId != null
                     ? IconButton(
                         icon: const Icon(Icons.close),
                         onPressed: controller.closeThread,
@@ -119,105 +98,7 @@ class ChatView extends StatelessWidget {
                 titleSpacing: FluffyThemes.isColumnMode(context) ? 24 : 0,
                 title: ChatAppBarTitle(controller),
                 actions: [
-                  if (controller.selectMode) ...[
-                    if (controller.canEditSelectedEvents)
-                      IconButton(
-                        icon: const Icon(Icons.edit_outlined),
-                        tooltip: L10n.of(context).edit,
-                        onPressed: controller.editSelectedEventAction,
-                      ),
-                    if (controller.selectedEvents.length == 1 &&
-                        controller.activeThreadId == null &&
-                        controller.room.canSendDefaultMessages)
-                      IconButton(
-                        icon: const Icon(Icons.message_outlined),
-                        tooltip: L10n.of(context).replyInThread,
-                        onPressed: () => controller.enterThread(
-                          controller.selectedEvents.single.eventId,
-                        ),
-                      ),
-                    IconButton(
-                      icon: const Icon(Icons.copy_outlined),
-                      tooltip: L10n.of(context).copyToClipboard,
-                      onPressed: controller.copyEventsAction,
-                    ),
-                    if (controller.canRedactSelectedEvents)
-                      IconButton(
-                        icon: const Icon(Icons.delete_outlined),
-                        tooltip: L10n.of(context).redactMessage,
-                        onPressed: controller.redactEventsAction,
-                      ),
-                    if (controller.selectedEvents.length == 1)
-                      PopupMenuButton<_EventContextAction>(
-                        useRootNavigator: true,
-                        onSelected: (action) {
-                          switch (action) {
-                            case _EventContextAction.info:
-                              controller.showEventInfo();
-                              controller.clearSelectedEvents();
-                              break;
-                            case _EventContextAction.report:
-                              controller.reportEventAction();
-                              break;
-                          }
-                        },
-                        itemBuilder: (context) => [
-                          if (controller.canPinSelectedEvents)
-                            PopupMenuItem(
-                              onTap: controller.pinEvent,
-                              value: null,
-                              child: Row(
-                                mainAxisSize: .min,
-                                children: [
-                                  const Icon(Icons.push_pin_outlined),
-                                  const SizedBox(width: 12),
-                                  Text(L10n.of(context).pinMessage),
-                                ],
-                              ),
-                            ),
-                          if (controller.canSaveSelectedEvent)
-                            PopupMenuItem(
-                              onTap: () =>
-                                  controller.saveSelectedEvent(context),
-                              value: null,
-                              child: Row(
-                                mainAxisSize: .min,
-                                children: [
-                                  const Icon(Icons.download_outlined),
-                                  const SizedBox(width: 12),
-                                  Text(L10n.of(context).downloadFile),
-                                ],
-                              ),
-                            ),
-                          PopupMenuItem(
-                            value: _EventContextAction.info,
-                            child: Row(
-                              mainAxisSize: .min,
-                              children: [
-                                const Icon(Icons.info_outlined),
-                                const SizedBox(width: 12),
-                                Text(L10n.of(context).messageInfo),
-                              ],
-                            ),
-                          ),
-                          if (controller.selectedEvents.single.status.isSent)
-                            PopupMenuItem(
-                              value: _EventContextAction.report,
-                              child: Row(
-                                mainAxisSize: .min,
-                                children: [
-                                  const Icon(
-                                    Icons.shield_outlined,
-                                    color: Colors.red,
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Text(L10n.of(context).reportMessage),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                  ] else if (!controller.room.isArchived) ...[
+                  if (!controller.room.isArchived) ...[
                     if (hasActiveGroupCall)
                       PulsatingWidget(
                         color: theme.colorScheme.error,
@@ -306,9 +187,7 @@ class ChatView extends StatelessWidget {
                   ),
                 ),
               ),
-              floatingActionButton:
-                  controller.showScrollDownButton &&
-                      controller.selectedEvents.isEmpty
+              floatingActionButton: controller.showScrollDownButton
                   ? Padding(
                       padding: EdgeInsets.only(
                         bottom: theme.appBarTheme.toolbarHeight ?? 56,
@@ -357,10 +236,7 @@ class ChatView extends StatelessWidget {
                               ),
                             ),
                           ),
-                        GestureDetector(
-                          onTap: controller.clearSingleSelectedEvent,
-                          child: ChatEventList(controller: controller),
-                        ),
+                        ChatEventList(controller: controller),
                         Positioned(
                           bottom: 0,
                           left: 0,
@@ -400,13 +276,7 @@ class ChatView extends StatelessWidget {
                                     : Material(
                                         clipBehavior: Clip.hardEdge,
                                         color:
-                                            controller.selectedEvents.isNotEmpty
-                                            ? theme
-                                                  .colorScheme
-                                                  .tertiaryContainer
-                                            : theme
-                                                  .colorScheme
-                                                  .surfaceContainer,
+                                            theme.colorScheme.surfaceContainer,
                                         borderRadius: BorderRadius.circular(32),
                                         child:
                                             controller.room.membership ==

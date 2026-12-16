@@ -17,6 +17,33 @@ class DiscordEmojiPicker extends StatefulWidget {
     super.key,
   });
 
+  static List<String> get recentEmojis => _DiscordEmojiPickerState._recentCache;
+
+  static Future<void> preloadRecents() async {
+    if (_DiscordEmojiPickerState._recentCache.isNotEmpty) return;
+
+    final SharedPreferences preferences = await SharedPreferences.getInstance();
+    _DiscordEmojiPickerState._recentCache =
+        preferences.getStringList(_DiscordEmojiPickerState._recentKey) ??
+        <String>[];
+  }
+
+  static Future<void> rememberRecent(String emoji) async {
+    final List<String> updated = <String>[
+      emoji,
+      ..._DiscordEmojiPickerState._recentCache.where(
+        (String char) => char != emoji,
+      ),
+    ].take(_DiscordEmojiPickerState._maxRecents).toList();
+    _DiscordEmojiPickerState._recentCache = updated;
+
+    final SharedPreferences preferences = await SharedPreferences.getInstance();
+    await preferences.setStringList(
+      _DiscordEmojiPickerState._recentKey,
+      updated,
+    );
+  }
+
   @override
   State<DiscordEmojiPicker> createState() => _DiscordEmojiPickerState();
 }

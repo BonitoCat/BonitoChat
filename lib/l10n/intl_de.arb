@@ -2897,5 +2897,7 @@
     "messageSent": "Gesendet",
     "readByUsers": "Gelesen von {users}",
     "startInTray": "Im Tray starten",
-    "startInTrayDescription": "Versteckt im Tray starten und das Fenster erst über das Tray-Symbol öffnen"
+    "startInTrayDescription": "Versteckt im Tray starten und das Fenster erst über das Tray-Symbol öffnen",
+    "addReaction": "Reaktion hinzufügen",
+    "copyText": "Text kopieren"
 }

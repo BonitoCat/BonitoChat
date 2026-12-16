@@ -3,7 +3,6 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import 'package:collection/collection.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:fluffychat/config/setting_keys.dart';
 import 'package:fluffychat/config/themes.dart';
@@ -276,16 +275,8 @@ class ChatEventList extends StatelessWidget {
                           '${event.senderFromMemoryOrFallback.mention} ',
                       highlightMarker:
                           controller.scrollToEventIdMarker == event.eventId,
-                      onSelect: controller.onSelectMessage,
                       scrollToEventId: controller.scrollToEventId,
-                      longPressSelect: controller.selectedEvents.isNotEmpty,
-                      selected: controller.selectedEvents.any(
-                        (e) => e.eventId == event.eventId,
-                      ),
-                      singleSelected:
-                          controller.selectedEvents.singleOrNull?.eventId ==
-                          event.eventId,
-                      onEdit: controller.editSelectedEventAction,
+                      actions: controller,
                       timeline: timeline,
                       displayReadMarker:
                           i > 0 &&

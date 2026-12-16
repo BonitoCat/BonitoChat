@@ -15,6 +15,7 @@ import 'package:fluffychat/config/themes.dart';
 import 'package:fluffychat/l10n/l10n.dart';
 import 'package:fluffychat/pages/chat/chat_view.dart';
 import 'package:fluffychat/pages/chat/event_info_dialog.dart';
+import 'package:fluffychat/pages/chat/events/message_actions.dart';
 import 'package:fluffychat/pages/chat/input_bar.dart';
 import 'package:fluffychat/pages/chat/start_poll_bottom_sheet.dart';
 import 'package:fluffychat/pages/chat/trust_user_key_dialog.dart';
@@ -25,13 +26,13 @@ import 'package:fluffychat/utils/desktop_tray.dart';
 import 'package:fluffychat/utils/error_reporter.dart';
 import 'package:fluffychat/utils/file_selector.dart';
 import 'package:fluffychat/utils/matrix_live_kit_calls/matrix_live_kit_call.dart';
-import 'package:fluffychat/utils/matrix_sdk_extensions/event_extension.dart';
 import 'package:fluffychat/utils/matrix_sdk_extensions/filtered_timeline_extension.dart';
 import 'package:fluffychat/utils/matrix_sdk_extensions/matrix_file_extension.dart';
 import 'package:fluffychat/utils/matrix_sdk_extensions/matrix_locals.dart';
 import 'package:fluffychat/utils/ogg_opus_remuxer.dart';
 import 'package:fluffychat/utils/other_party_can_receive.dart';
 import 'package:fluffychat/utils/platform_infos.dart';
+import 'package:fluffychat/utils/retry_failed_events.dart';
 import 'package:fluffychat/utils/show_scaffold_dialog.dart';
 import 'package:fluffychat/widgets/adaptive_dialogs/show_ok_cancel_alert_dialog.dart';
 import 'package:fluffychat/widgets/adaptive_dialogs/show_text_input_dialog.dart';
@@ -119,7 +120,8 @@ class ChatPageWithRoom extends StatefulWidget {
 }
 
 class ChatController extends State<ChatPageWithRoom>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver
+    implements MessageActionDelegate {
   Room get room => sendingClient.getRoomById(roomId) ?? widget.room;
 
   late Client sendingClient;
@@ -246,21 +248,6 @@ class ChatController extends State<ChatPageWithRoom>
     await offerFiles(details.files);
   }
 
-  bool get canSaveSelectedEvent =>
-      selectedEvents.length == 1 &&
-      {
-        MessageTypes.Video,
-        MessageTypes.Image,
-        MessageTypes.Sticker,
-        MessageTypes.Audio,
-        MessageTypes.File,
-      }.contains(selectedEvents.single.messageType);
-
-  void saveSelectedEvent(BuildContext context) =>
-      selectedEvents.single.saveFile(context);
-
-  List<Event> selectedEvents = [];
-
   final Set<String> unfolded = {};
 
   Event? replyEvent;
@@ -271,8 +258,6 @@ class ChatController extends State<ChatPageWithRoom>
 
   bool get showScrollDownButton =>
       _scrolledUp || timeline?.allowNewEvent == false;
-
-  bool get selectMode => selectedEvents.isNotEmpty;
 
   final int _loadHistoryCount = 100;
 
@@ -291,12 +276,10 @@ class ChatController extends State<ChatPageWithRoom>
 
   void enterThread(String eventId) => setState(() {
     activeThreadId = eventId;
-    selectedEvents.clear();
   });
 
   void closeThread() => setState(() {
     activeThreadId = null;
-    selectedEvents.clear();
   });
 
   Future<void> recreateChat() async {
@@ -627,35 +610,6 @@ class ChatController extends State<ChatPageWithRoom>
         return;
       }
 
-      var readMarkerEventIndex = readMarkerEventId.isEmpty
-          ? -1
-          : timeline!.events
-                .filterByVisibleInGui(
-                  exceptionEventId: readMarkerEventId,
-                  threadId: activeThreadId,
-                )
-                .indexWhere((e) => e.eventId == readMarkerEventId);
-
-      // Read marker is existing but not found in first events. Try a single
-      // requestHistory call before opening timeline on event context:
-      if (readMarkerEventId.isNotEmpty && readMarkerEventIndex == -1) {
-        await timeline?.requestHistory(historyCount: _loadHistoryCount);
-        readMarkerEventIndex = timeline!.events
-            .filterByVisibleInGui(
-              exceptionEventId: readMarkerEventId,
-              threadId: activeThreadId,
-            )
-            .indexWhere((e) => e.eventId == readMarkerEventId);
-      }
-
-      if (readMarkerEventIndex > 1) {
-        Logs().v('Scroll up to visible event', readMarkerEventId);
-        scrollToEventId(readMarkerEventId, highlightEvent: false);
-      } else if (readMarkerEventId.isNotEmpty && readMarkerEventIndex == -1) {
-        _showScrollUpMaterialBanner(readMarkerEventId);
-      }
-
-      // Mark room as read on first visit if requirements are fulfilled
       setReadMarker();
 
       if (!mounted) return;
@@ -723,6 +677,7 @@ class ChatController extends State<ChatPageWithRoom>
     }
     timeline!.requestKeys(onlineKeyBackupOnly: false);
     if (room.markedUnread) room.markUnread(false);
+    FailedEventsRetrier.retryEvents(timeline!.events);
 
     return;
   }
@@ -763,7 +718,14 @@ class ChatController extends State<ChatPageWithRoom>
       return;
     }
 
-    eventId ??= timeline.events.firstWhereOrNull((event) {
+    final List<Event> sentEvents = timeline.events
+        .where(
+          (Event event) =>
+              event.status.isSent && event.eventId.isValidMatrixIdStrict(),
+        )
+        .toList();
+
+    eventId ??= sentEvents.firstWhereOrNull((event) {
       if (event.eventId == room.lastEvent?.eventId) return true;
       if (room.client.pushruleEvaluator.match(event).notify) {
         return true;
@@ -779,8 +741,7 @@ class ChatController extends State<ChatPageWithRoom>
     })?.eventId;
 
     if (setOnLatestEvent && (room.hasNewMessages || room.isUnread)) {
-      eventId ??=
-          room.lastEvent?.eventId ?? timeline.events.firstOrNull?.eventId;
+      eventId ??= sentEvents.firstOrNull?.eventId;
     }
 
     // There is no event we could place a read marker
@@ -1144,28 +1105,18 @@ class ChatController extends State<ChatPageWithRoom>
     );
   }
 
-  String _getSelectedEventString() {
-    var copyString = '';
-    if (selectedEvents.length == 1) {
-      return selectedEvents.first.getDisplayEvent(timeline!).body;
-    }
-    for (final event in selectedEvents) {
-      if (copyString.isNotEmpty) copyString += '\n\n';
-      copyString += event.getDisplayEvent(timeline!).body;
-    }
-    return copyString;
+  @override
+  void copyEvent(Event event) {
+    final Timeline? timeline = this.timeline;
+    if (timeline == null) return;
+
+    Clipboard.setData(
+      ClipboardData(text: event.getDisplayEvent(timeline).body),
+    );
   }
 
-  void copyEventsAction() {
-    Clipboard.setData(ClipboardData(text: _getSelectedEventString()));
-    setState(() {
-      showEmojiPicker = false;
-      selectedEvents.clear();
-    });
-  }
-
-  Future<void> reportEventAction() async {
-    final event = selectedEvents.single;
+  @override
+  Future<void> reportEvent(Event event) async {
     final l10n = L10n.of(context);
     final scaffoldMessenger = ScaffoldMessenger.of(context);
     if (!mounted) return;
@@ -1186,86 +1137,60 @@ class ChatController extends State<ChatPageWithRoom>
     );
     if (result.error != null) return;
     if (!mounted) return;
-    setState(() {
-      showEmojiPicker = false;
-      selectedEvents.clear();
-    });
+
     scaffoldMessenger.showSnackBar(
       SnackBar(content: Text(l10n.contentHasBeenReported)),
     );
   }
 
-  Future<void> deleteErrorEventsAction() async {
-    try {
-      if (selectedEvents.any((event) => event.status != EventStatus.error)) {
-        throw Exception(
-          'Tried to delete failed to send events but one event is not failed to sent',
-        );
-      }
-      for (final event in selectedEvents) {
-        await event.cancelSend();
-      }
-      setState(selectedEvents.clear);
-    } catch (e, s) {
-      if (!mounted) return;
-      ErrorReporter(
-        context,
-        'Error while delete error events action',
-      ).onErrorCallback(e, s);
+  @override
+  Future<void> redactEvent(Event event, {bool confirm = true}) async {
+    if (!event.status.isSent) {
+      await deleteFailedEvent(event);
+      return;
     }
-  }
 
-  Future<void> redactEventsAction() async {
-    final reasonInput = selectedEvents.any((event) => event.status.isSent)
-        ? await showTextInputDialog(
-            context: context,
-            title: L10n.of(context).redactMessage,
-            message: L10n.of(context).redactMessageDescription,
-            isDestructive: true,
-            hintText: L10n.of(context).optionalRedactReason,
-            maxLength: 255,
-            maxLines: 3,
-            minLines: 1,
-            okLabel: L10n.of(context).remove,
-            cancelLabel: L10n.of(context).cancel,
-          )
-        : null;
-    if (reasonInput == null) return;
-    final reason = reasonInput.isEmpty ? null : reasonInput;
+    String? reason;
+    if (confirm) {
+      final String? reasonInput = await showTextInputDialog(
+        context: context,
+        title: L10n.of(context).redactMessage,
+        message: L10n.of(context).redactMessageDescription,
+        isDestructive: true,
+        hintText: L10n.of(context).optionalRedactReason,
+        maxLength: 255,
+        maxLines: 3,
+        minLines: 1,
+        okLabel: L10n.of(context).remove,
+        cancelLabel: L10n.of(context).cancel,
+      );
+      if (reasonInput == null) return;
+
+      reason = reasonInput.isEmpty ? null : reasonInput;
+    }
     if (!mounted) return;
+
     await showFutureLoadingDialog(
       context: context,
-      futureWithProgress: (onProgress) async {
-        final count = selectedEvents.length;
-        for (final (i, event) in selectedEvents.indexed) {
-          onProgress(i / count);
-          if (event.status.isSent) {
-            if (event.canRedact) {
-              await event.redactEvent(reason: reason);
-            } else {
-              final client = currentRoomBundle.firstWhere(
-                (cl) => selectedEvents.first.senderId == cl!.userID,
-                orElse: () => null,
-              );
-              if (client == null) {
-                return;
-              }
-              final room = client.getRoomById(roomId)!;
-              await Event.fromJson(
-                event.toJson(),
-                room,
-              ).redactEvent(reason: reason);
-            }
-          } else {
-            await event.cancelSend();
-          }
+      future: () async {
+        if (event.canRedact) {
+          await event.redactEvent(reason: reason);
+          return;
         }
+
+        final Client? client = currentRoomBundle.firstWhere(
+          (Client? cl) => event.senderId == cl!.userID,
+          orElse: () => null,
+        );
+        if (client == null) return;
+
+        final Room senderRoom = client.getRoomById(roomId)!;
+        await Event.fromJson(
+          event.toJson(),
+          senderRoom,
+        ).redactEvent(reason: reason);
       },
     );
-    setState(() {
-      showEmojiPicker = false;
-      selectedEvents.clear();
-    });
   }
 
   List<Client?> get currentRoomBundle {
@@ -1274,80 +1199,161 @@ class ChatController extends State<ChatPageWithRoom>
     return clients;
   }
 
-  bool get canRedactSelectedEvents {
+  @override
+  bool get canSendMessages => !isArchived && room.canSendDefaultMessages;
+
+  @override
+  bool canRedactEvent(Event event) {
     if (isArchived) return false;
-    final clients = Matrix.of(context).currentBundle;
-    for (final event in selectedEvents) {
-      if (!event.status.isSent) return false;
-      if (event.canRedact == false &&
-          !(clients!.any((cl) => event.senderId == cl!.userID))) {
-        return false;
-      }
-    }
-    return true;
+    if (event.redacted) return false;
+    if (!event.status.isSent) return false;
+    if (event.canRedact) return true;
+
+    return Matrix.of(
+      context,
+    ).currentBundle!.any((Client? cl) => event.senderId == cl!.userID);
   }
 
-  bool get canPinSelectedEvents {
-    if (isArchived ||
-        !room.canChangeStateEvent(EventTypes.RoomPinnedEvents) ||
-        selectedEvents.length != 1 ||
-        !selectedEvents.single.status.isSent ||
-        activeThreadId != null) {
-      return false;
-    }
-    return true;
+  @override
+  bool canPinEvent(Event event) {
+    if (isArchived) return false;
+    if (event.redacted) return false;
+    if (!event.status.isSent) return false;
+    if (activeThreadId != null) return false;
+
+    return room.canChangeStateEvent(EventTypes.RoomPinnedEvents);
   }
 
-  bool get canEditSelectedEvents {
-    if (isArchived ||
-        selectedEvents.length != 1 ||
-        !selectedEvents.first.status.isSent) {
-      return false;
+  @override
+  bool isEventPinned(Event event) =>
+      room.pinnedEventIds.contains(event.eventId);
+
+  @override
+  void togglePinEvent(Event event) {
+    final List<String> pinnedEventIds = room.pinnedEventIds;
+    if (pinnedEventIds.contains(event.eventId)) {
+      pinnedEventIds.remove(event.eventId);
+    } else {
+      pinnedEventIds.add(event.eventId);
     }
-    return currentRoomBundle.any(
-      (cl) => selectedEvents.first.senderId == cl!.userID,
+
+    showFutureLoadingDialog(
+      context: context,
+      future: () => room.setPinnedEvents(pinnedEventIds),
     );
   }
 
-  Future<void> forwardEventsAction() async {
-    if (selectedEvents.isEmpty) return;
-    final timeline = this.timeline;
+  @override
+  bool canEditEvent(Event event) {
+    if (isArchived) return false;
+    if (event.redacted) return false;
+    if (!event.status.isSent) return false;
+    if (event.type != EventTypes.Message) return false;
+    if (!{
+      MessageTypes.Text,
+      MessageTypes.Emote,
+      MessageTypes.Notice,
+    }.contains(event.messageType)) {
+      return false;
+    }
+
+    return currentRoomBundle.any((Client? cl) => event.senderId == cl!.userID);
+  }
+
+  @override
+  bool canReplyInThread(Event event) {
+    if (activeThreadId != null) return false;
+    if (event.redacted) return false;
+    if (!event.status.isSent) return false;
+
+    return canSendMessages;
+  }
+
+  @override
+  void replyInThread(Event event) => enterThread(event.eventId);
+
+  @override
+  void replyToEvent(Event event) => replyAction(replyTo: event);
+
+  @override
+  void startEditingEvent(Event event) => _startEditingEvent(event);
+
+  @override
+  Future<void> forwardEvent(Event event) async {
+    final Timeline? timeline = this.timeline;
     if (timeline == null) return;
 
-    final forwardEvents = List<Event>.from(
-      selectedEvents,
-    ).map((event) => event.getDisplayEvent(timeline)).toList();
-
+    final Event displayEvent = event.getDisplayEvent(timeline);
     await showScaffoldDialog(
       context: context,
-      builder: (context) => ShareScaffoldDialog(
-        items: forwardEvents
-            .map((event) => ContentShareItem(event.content.copy()))
-            .toList(),
+      builder: (BuildContext context) => ShareScaffoldDialog(
+        items: [ContentShareItem(displayEvent.content.copy())],
       ),
     );
-    if (!mounted) return;
-    setState(() => selectedEvents.clear());
   }
 
-  void sendAgainAction() {
-    final event = selectedEvents.first;
-    if (event.status.isError) {
-      event.sendAgain();
+  @override
+  Future<void> toggleReaction(Event event, String emoji) async {
+    final Timeline? timeline = this.timeline;
+    if (timeline == null) return;
+
+    final Event? existingReaction = event
+        .aggregatedEvents(timeline, RelationshipTypes.reaction)
+        .firstWhereOrNull(
+          (Event e) =>
+              e.senderId == room.client.userID &&
+              e.content
+                      .tryGetMap<String, Object?>('m.relates_to')
+                      ?.tryGet<String>('key') ==
+                  emoji,
+        );
+
+    try {
+      if (existingReaction != null) {
+        await existingReaction.redactEvent();
+        return;
+      }
+
+      await room.sendReaction(event.eventId, emoji);
+    } catch (e, s) {
+      if (!mounted) return;
+      ErrorReporter(context, 'Unable to toggle reaction').onErrorCallback(e, s);
     }
-    final allEditEvents = event
-        .aggregatedEvents(timeline!, RelationshipTypes.edit)
-        .where((e) => e.status.isError);
-    for (final e in allEditEvents) {
-      e.sendAgain();
-    }
-    setState(() => selectedEvents.clear());
   }
 
-  void replyAction({Event? replyTo}) {
+  @override
+  Future<void> resendFailedEvent(Event event) async {
+    if (!event.status.isError) return;
+
+    try {
+      await FailedEventsRetrier.retryAgain(event);
+    } catch (e, s) {
+      if (!mounted) return;
+      ErrorReporter(
+        context,
+        'Unable to send event again',
+      ).onErrorCallback(e, s);
+    }
+  }
+
+  @override
+  Future<void> deleteFailedEvent(Event event) async {
+    if (!event.status.isError) return;
+
+    try {
+      await event.cancelSend();
+    } catch (e, s) {
+      if (!mounted) return;
+      ErrorReporter(
+        context,
+        'Unable to delete failed event',
+      ).onErrorCallback(e, s);
+    }
+  }
+
+  void replyAction({required Event replyTo}) {
     setState(() {
-      replyEvent = replyTo ?? selectedEvents.first;
-      selectedEvents.clear();
+      replyEvent = replyTo;
     });
     inputFocus.requestFocus();
   }
@@ -1460,18 +1466,7 @@ class ChatController extends State<ChatPageWithRoom>
       );
   }
 
-  void clearSelectedEvents() => setState(() {
-    selectedEvents.clear();
-    showEmojiPicker = false;
-  });
-
-  void clearSingleSelectedEvent() {
-    if (selectedEvents.length <= 1) {
-      clearSelectedEvents();
-    }
-  }
-
-  void _startEditingEvent(Event event, {bool clearSelection = false}) {
+  void _startEditingEvent(Event event) {
     final timeline = this.timeline;
     if (timeline == null) return;
 
@@ -1488,13 +1483,8 @@ class ChatController extends State<ChatPageWithRoom>
       sendController.text = event
           .getDisplayEvent(timeline)
           .calcLocalizedBody(MatrixLocals(L10n.of(context)), hideReply: true);
-      if (clearSelection) selectedEvents.clear();
     });
     inputFocus.requestFocus();
-  }
-
-  void editSelectedEventAction() {
-    _startEditingEvent(selectedEvents.first, clearSelection: true);
   }
 
   void _editLastSentMessage() {
@@ -1549,19 +1539,6 @@ class ChatController extends State<ChatPageWithRoom>
     context.go('/rooms/${result.result!}');
 
     await showFutureLoadingDialog(context: context, future: room.leave);
-  }
-
-  void onSelectMessage(Event event) {
-    if (!event.redacted) {
-      if (selectedEvents.contains(event)) {
-        setState(() => selectedEvents.remove(event));
-      } else {
-        setState(() => selectedEvents.add(event));
-      }
-      selectedEvents.sort(
-        (a, b) => a.originServerTs.compareTo(b.originServerTs),
-      );
-    }
   }
 
   int? findChildIndexCallback(Key key, Map<String, int> thisEventsKeyMap) {
@@ -1637,23 +1614,6 @@ class ChatController extends State<ChatPageWithRoom>
     }
   }
 
-  void pinEvent() {
-    final pinnedEventIds = room.pinnedEventIds;
-    final selectedEventIds = selectedEvents.map((e) => e.eventId).toSet();
-    final unpin =
-        selectedEventIds.length == 1 &&
-        pinnedEventIds.contains(selectedEventIds.single);
-    if (unpin) {
-      pinnedEventIds.removeWhere(selectedEventIds.contains);
-    } else {
-      pinnedEventIds.addAll(selectedEventIds);
-    }
-    showFutureLoadingDialog(
-      context: context,
-      future: () => room.setPinnedEvents(pinnedEventIds),
-    );
-  }
-
   Timer? _storeInputTimeoutTimer;
   static const Duration _storeInputTimeout = Duration(milliseconds: 500);
 
@@ -1726,8 +1686,8 @@ class ChatController extends State<ChatPageWithRoom>
   bool get isArchived =>
       {Membership.leave, Membership.ban}.contains(room.membership);
 
-  void showEventInfo([Event? event]) =>
-      (event ?? selectedEvents.single).showInfoDialog(context);
+  @override
+  void showEventInfo(Event event) => event.showInfoDialog(context);
 
   void cancelReplyEventAction() => setState(() {
     if (editEvent != null) {
