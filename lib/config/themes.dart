@@ -26,6 +26,10 @@ abstract class FluffyThemes {
 
   static double get sidebarWidth => isCompact ? 300.0 : columnWidth;
 
+  static const double minSidebarWidth = 240.0;
+
+  static const double maxSidebarWidth = 500.0;
+
   static double get listAvatarSize => isCompact ? 36.0 : 48.0;
 
   static double get headerHeight => isCompact ? 56.0 : 72.0;
