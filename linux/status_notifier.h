@@ -28,6 +28,8 @@ void status_notifier_set_tooltip(StatusNotifier* self, const gchar* tooltip);
 void status_notifier_set_labels(StatusNotifier* self, const gchar* show_label,
                                 const gchar* quit_label);
 
+gboolean status_notifier_is_visible(StatusNotifier* self);
+
 void status_notifier_free(StatusNotifier* self);
 
 #endif  // STATUS_NOTIFIER_H_

@@ -152,10 +152,36 @@ static gboolean on_focus_out(GtkWidget* widget, GdkEvent* event,
   return FALSE;
 }
 
+static gboolean tray_visible(MyApplication* self) {
+  if (self->notifier != nullptr && status_notifier_is_visible(self->notifier)) {
+    return TRUE;
+  }
+
+#ifdef HAVE_XAPP
+  if (self->xapp_icon != nullptr) {
+    return xapp_status_icon_get_visible(self->xapp_icon) &&
+           xapp_status_icon_get_state(self->xapp_icon) !=
+               XAPP_STATUS_ICON_STATE_NO_SUPPORT;
+  }
+#endif
+
+  if (self->tray_icon == nullptr) {
+    return FALSE;
+  }
+
+  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+  gboolean embedded = gtk_status_icon_is_embedded(self->tray_icon);
+  G_GNUC_END_IGNORE_DEPRECATIONS
+  return embedded;
+}
+
 static gboolean on_delete_event(GtkWidget* widget, GdkEvent* event,
                                 gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
   if (!self->tray_enabled) {
+    return FALSE;
+  }
+  if (!tray_visible(self)) {
     return FALSE;
   }
 
@@ -336,6 +362,23 @@ static const gchar* map_string(FlValue* args, const gchar* key,
   return fl_value_get_string(value);
 }
 
+static gboolean hidden_start_tray_check(gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (self->window == nullptr) {
+    return G_SOURCE_REMOVE;
+  }
+  if (gtk_widget_get_visible(GTK_WIDGET(self->window))) {
+    return G_SOURCE_REMOVE;
+  }
+  if (tray_visible(self)) {
+    return G_SOURCE_REMOVE;
+  }
+
+  g_message("No system tray found, showing the window instead.");
+  show_window(self);
+  return G_SOURCE_REMOVE;
+}
+
 static void finish_hidden_start(MyApplication* self) {
   if (!self->start_hidden) {
     return;
@@ -343,6 +386,7 @@ static void finish_hidden_start(MyApplication* self) {
 
   self->start_hidden = FALSE;
   notify_dart(self, "windowHidden");
+  g_timeout_add_seconds(3, hidden_start_tray_check, self);
 }
 
 static gboolean hidden_start_timeout(gpointer user_data) {

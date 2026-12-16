@@ -102,6 +102,7 @@ struct _StatusNotifier {
   gchar* activation_token;
   GVariant* pixmap;
   guint menu_revision;
+  gboolean available;
 
   StatusNotifierCallbacks callbacks;
   gpointer user_data;
@@ -114,6 +115,7 @@ struct _StatusNotifier {
 };
 
 static void set_available(StatusNotifier* self, gboolean available) {
+  self->available = available;
   self->callbacks.available_changed(available, self->user_data);
 }
 
@@ -495,6 +497,30 @@ void status_notifier_set_labels(StatusNotifier* self, const gchar* show_label,
   self->menu_revision++;
   emit_signal(self, MENU_PATH, MENU_INTERFACE, "LayoutUpdated",
               g_variant_new("(ui)", self->menu_revision, MENU_ROOT));
+}
+
+gboolean status_notifier_is_visible(StatusNotifier* self) {
+  if (!self->available || self->connection == nullptr) {
+    return FALSE;
+  }
+
+  g_autoptr(GVariant) result = g_dbus_connection_call_sync(
+      self->connection, WATCHER_NAME, WATCHER_PATH,
+      "org.freedesktop.DBus.Properties", "Get",
+      g_variant_new("(ss)", WATCHER_NAME, "IsStatusNotifierHostRegistered"),
+      G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 1000, nullptr,
+      nullptr);
+  if (result == nullptr) {
+    return TRUE;
+  }
+
+  g_autoptr(GVariant) value = nullptr;
+  g_variant_get(result, "(v)", &value);
+  if (!g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN)) {
+    return TRUE;
+  }
+
+  return g_variant_get_boolean(value);
 }
 
 void status_notifier_free(StatusNotifier* self) {
