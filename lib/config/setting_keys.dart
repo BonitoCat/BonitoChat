@@ -45,6 +45,9 @@ enum AppSettings<T> {
   swipeRightToLeftToReply<bool>('chat.fluffy.swipeRightToLeftToReply', true),
   sendOnEnter<bool>('chat.fluffy.send_on_enter', false),
 
+  /// Height in pixels; 0 = resolution of the source.
+  screenShareHeight<int>('dev.bonito.screen_share_height', 1080),
+  screenShareFrameRate<int>('dev.bonito.screen_share_frame_rate', 30),
   startInTray<bool>('dev.bonito.start_in_tray', true),
   displayNavigationRail<bool>('chat.fluffy.display_navigation_rail', false),
 

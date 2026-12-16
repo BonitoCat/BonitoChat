@@ -13,6 +13,7 @@
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+#include "screen_cast_portal.h"
 #include "status_notifier.h"
 
 struct _MyApplication {
@@ -28,6 +29,7 @@ struct _MyApplication {
   GtkWidget* tray_show_item;
   GtkWidget* tray_quit_item;
   FlMethodChannel* tray_channel;
+  FlMethodChannel* screen_cast_channel;
   gchar* tray_icon_dir;
   gchar* tray_path;
   gchar* tray_tooltip;
@@ -35,6 +37,7 @@ struct _MyApplication {
   gboolean tray_enabled;
   gint64 last_focus_out;
   gboolean awaiting_focus;
+  gboolean quitting;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -186,7 +189,46 @@ static gboolean on_delete_event(GtkWidget* widget, GdkEvent* event,
   }
 
   hide_window(self);
+  notify_dart(self, "windowClosed");
   return TRUE;
+}
+
+static gboolean quit_timeout(gpointer user_data) {
+  g_application_quit(G_APPLICATION(user_data));
+  return G_SOURCE_REMOVE;
+}
+
+static void on_ready_to_quit(GObject* object, GAsyncResult* result,
+                             gpointer user_data) {
+  g_autoptr(MyApplication) self = MY_APPLICATION(user_data);
+  g_autoptr(GError) error = nullptr;
+  g_autoptr(FlMethodResponse) response = fl_method_channel_invoke_method_finish(
+      FL_METHOD_CHANNEL(object), result, &error);
+  if (response == nullptr) {
+    g_warning("Failed to prepare quitting: %s", error->message);
+  }
+
+  g_application_quit(G_APPLICATION(self));
+}
+
+// Quits once the Dart side has left active calls.
+static void quit_application(MyApplication* self) {
+  if (self->quitting) {
+    return;
+  }
+
+  self->quitting = TRUE;
+  if (!self->tray_enabled) {
+    g_application_quit(G_APPLICATION(self));
+    return;
+  }
+
+  hide_window(self);
+  // Do not hang when there is no connection.
+  g_timeout_add_seconds(6, quit_timeout, self);
+  fl_method_channel_invoke_method(self->tray_channel, "prepareQuit", nullptr,
+                                  nullptr, on_ready_to_quit,
+                                  g_object_ref(self));
 }
 
 // Lets the compositor focus the window for a click on the tray icon.
@@ -210,7 +252,7 @@ static void on_notifier_show(const gchar* token, gpointer user_data) {
 }
 
 static void on_notifier_quit(gpointer user_data) {
-  g_application_quit(G_APPLICATION(user_data));
+  quit_application(MY_APPLICATION(user_data));
 }
 
 static void on_tray_show_item(GtkMenuItem* item, gpointer user_data) {
@@ -218,7 +260,7 @@ static void on_tray_show_item(GtkMenuItem* item, gpointer user_data) {
 }
 
 static void on_tray_quit_item(GtkMenuItem* item, gpointer user_data) {
-  g_application_quit(G_APPLICATION(user_data));
+  quit_application(MY_APPLICATION(user_data));
 }
 
 #ifdef HAVE_XAPP
@@ -517,13 +559,31 @@ static void tray_method_call_cb(FlMethodChannel* channel,
   } else if (g_strcmp0(method, "setTitle") == 0) {
     set_window_title(self, args);
   } else if (g_strcmp0(method, "quit") == 0) {
-    g_application_quit(G_APPLICATION(self));
+    quit_application(self);
   } else {
     fl_method_call_respond_not_implemented(method_call, nullptr);
     return;
   }
 
   fl_method_call_respond_success(method_call, nullptr, nullptr);
+}
+
+static void on_screen_cast_selected(const gchar* session, gboolean success,
+                                    gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  g_autoptr(FlValue) args = fl_value_new_map();
+  fl_value_set_string_take(args, "session", fl_value_new_string(session));
+  fl_value_set_string_take(args, "success", fl_value_new_bool(success));
+  fl_method_channel_invoke_method(self->screen_cast_channel, "selected", args,
+                                  nullptr, nullptr, nullptr);
+}
+
+static void on_screen_cast_closed(const gchar* session, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  g_autoptr(FlValue) args = fl_value_new_map();
+  fl_value_set_string_take(args, "session", fl_value_new_string(session));
+  fl_method_channel_invoke_method(self->screen_cast_channel, "closed", args,
+                                  nullptr, nullptr, nullptr);
 }
 
 static gchar* resolve_tray_icon_dir() {
@@ -630,6 +690,13 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(self->tray_channel,
                                             tray_method_call_cb, self, nullptr);
 
+  static const ScreenCastPortalCallbacks screen_cast_callbacks = {
+      on_screen_cast_selected, on_screen_cast_closed};
+  self->screen_cast_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "bonitochat/screen_cast", FL_METHOD_CODEC(codec));
+  screen_cast_portal_set_callbacks(&screen_cast_callbacks, self);
+
   g_autofree gchar* icon = app_icon_path();
   if (g_file_test(icon, G_FILE_TEST_EXISTS)) {
     gtk_window_set_icon_from_file(window, icon, nullptr);
@@ -710,7 +777,9 @@ static void my_application_dispose(GObject* object) {
   g_clear_pointer(&self->tray_icon_dir, g_free);
   g_clear_pointer(&self->tray_path, g_free);
   g_clear_pointer(&self->tray_tooltip, g_free);
+  screen_cast_portal_set_callbacks(nullptr, nullptr);
   g_clear_object(&self->tray_channel);
+  g_clear_object(&self->screen_cast_channel);
   g_clear_object(&self->tray_icon);
 #ifdef HAVE_XAPP
   g_clear_object(&self->xapp_icon);

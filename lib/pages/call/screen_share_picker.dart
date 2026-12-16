@@ -2,22 +2,27 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fluffychat/l10n/l10n.dart';
+import 'package:fluffychat/pages/call/screen_share_quality.dart';
+import 'package:fluffychat/utils/screen_cast_portal.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:material_ui/material_ui.dart';
 
-enum ScreenShareQuality { smooth, sharp }
-
 class ScreenShareSelection {
   final lk.ScreenShareCaptureOptions? options;
   final lk.VideoPublishOptions? publishOptions;
+  final ScreenShareQuality? quality;
 
   const ScreenShareSelection.share(
     lk.ScreenShareCaptureOptions this.options,
     lk.VideoPublishOptions this.publishOptions,
+    ScreenShareQuality this.quality,
   );
 
-  const ScreenShareSelection.stop() : options = null, publishOptions = null;
+  const ScreenShareSelection.stop()
+    : options = null,
+      publishOptions = null,
+      quality = null;
 
   bool get stop => options == null;
 }
@@ -40,11 +45,19 @@ class ScreenSharePicker extends StatefulWidget {
 }
 
 class _ScreenSharePickerState extends State<ScreenSharePicker> {
+  /// WebRTC has no window capturer for Wayland and crashes the whole app when
+  /// the windows are requested anyway. There is only one placeholder source.
+  /// What to share is chosen in a dialog of the desktop once sharing starts.
+  static final List<SourceType> _types = [
+    SourceType.Screen,
+    if (!ScreenCastPortal.isUsed) SourceType.Window,
+  ];
+
   final Map<String, DesktopCapturerSource> _sources = {};
   final List<StreamSubscription<DesktopCapturerSource>> _subscriptions = [];
 
   SourceType _type = SourceType.Screen;
-  ScreenShareQuality _quality = ScreenShareQuality.smooth;
+  ScreenShareQuality _quality = ScreenShareQuality.load();
   String? _selectedId;
   bool _loading = true;
   Timer? _refreshTimer;
@@ -70,10 +83,10 @@ class _ScreenSharePickerState extends State<ScreenSharePicker> {
     );
     _subscriptions.add(desktopCapturer.onNameChanged.stream.listen(_putSource));
     _loadSources();
+    if (ScreenCastPortal.isUsed) return;
+
     _refreshTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
-      await desktopCapturer.updateSources(
-        types: [SourceType.Screen, SourceType.Window],
-      );
+      await desktopCapturer.updateSources(types: _types);
       _fetchMissingThumbnails();
     });
   }
@@ -143,10 +156,7 @@ class _ScreenSharePickerState extends State<ScreenSharePicker> {
     });
 
     final List<DesktopCapturerSource> sources = await desktopCapturer
-        .getSources(
-          types: [SourceType.Screen, SourceType.Window],
-          thumbnailSize: ThumbnailSize(320, 180),
-        );
+        .getSources(types: _types, thumbnailSize: ThumbnailSize(320, 180));
     if (!mounted) return;
 
     final List<DesktopCapturerSource> screens = sources
@@ -167,7 +177,7 @@ class _ScreenSharePickerState extends State<ScreenSharePicker> {
         _selectedId = screens.single.id;
       }
     });
-    _fetchMissingThumbnails();
+    if (!ScreenCastPortal.isUsed) _fetchMissingThumbnails();
   }
 
   void _switchType(SourceType type) {
@@ -204,29 +214,12 @@ class _ScreenSharePickerState extends State<ScreenSharePicker> {
     final String? id = sourceId ?? _selectedId;
     if (id == null) return;
 
-    final bool smooth = _quality == ScreenShareQuality.smooth;
-    final int frameRate = smooth ? 30 : 15;
-    final lk.VideoEncoding encoding = lk.VideoEncoding(
-      maxBitrate: smooth ? 6000 * 1000 : 4000 * 1000,
-      maxFramerate: frameRate,
-    );
+    _quality.save();
     Navigator.of(context).pop(
       ScreenShareSelection.share(
-        lk.ScreenShareCaptureOptions(
-          sourceId: id,
-          maxFrameRate: frameRate.toDouble(),
-          params: lk.VideoParameters(
-            dimensions: lk.VideoDimensionsPresets.h1080_169,
-            encoding: encoding,
-          ),
-        ),
-        lk.VideoPublishOptions(
-          simulcast: false,
-          screenShareEncoding: encoding,
-          degradationPreference: smooth
-              ? lk.DegradationPreference.maintainFramerate
-              : lk.DegradationPreference.maintainResolution,
-        ),
+        _quality.captureOptions(sourceId: id),
+        _quality.publishOptions,
+        _quality,
       ),
     );
   }
@@ -269,116 +262,139 @@ class _ScreenSharePickerState extends State<ScreenSharePicker> {
               ),
             ),
 
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: SegmentedButton<SourceType>(
-                segments: [
-                  ButtonSegment(
-                    value: SourceType.Screen,
-                    icon: const Icon(Icons.monitor_outlined),
-                    label: Text(l10n.screenShareScreens),
-                  ),
-                  ButtonSegment(
-                    value: SourceType.Window,
-                    icon: const Icon(Icons.web_asset_outlined),
-                    label: Text(l10n.screenShareWindows),
-                  ),
-                ],
-                selected: {_type},
-                onSelectionChanged: (Set<SourceType> selection) =>
-                    _switchType(selection.single),
+            if (_types.length > 1)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: SegmentedButton<SourceType>(
+                  segments: [
+                    ButtonSegment(
+                      value: SourceType.Screen,
+                      icon: const Icon(Icons.monitor_outlined),
+                      label: Text(l10n.screenShareScreens),
+                    ),
+                    ButtonSegment(
+                      value: SourceType.Window,
+                      icon: const Icon(Icons.web_asset_outlined),
+                      label: Text(l10n.screenShareWindows),
+                    ),
+                  ],
+                  selected: {_type},
+                  onSelectionChanged: (Set<SourceType> selection) =>
+                      _switchType(selection.single),
+                ),
               ),
-            ),
 
             const SizedBox(height: 12),
 
-            SizedBox(
-              height: 380,
-              child: _loading
-                  ? const Padding(
-                      padding: EdgeInsets.all(48),
-                      child: Center(
-                        child: CircularProgressIndicator.adaptive(),
-                      ),
-                    )
-                  : sources.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.all(48),
-                      child: Center(child: Text(l10n.screenShareNoSources)),
-                    )
-                  : GridView.builder(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      gridDelegate:
-                          const SliverGridDelegateWithMaxCrossAxisExtent(
-                            maxCrossAxisExtent: 240,
-                            mainAxisSpacing: 12,
-                            crossAxisSpacing: 12,
-                            childAspectRatio: 1.35,
+            if (ScreenCastPortal.isUsed)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Text(
+                  l10n.screenSharePortalHint,
+                  style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                ),
+              )
+            else
+              Flexible(
+                child: SizedBox(
+                  height: 380,
+                  child: _loading
+                      ? const Padding(
+                          padding: EdgeInsets.all(48),
+                          child: Center(
+                            child: CircularProgressIndicator.adaptive(),
                           ),
-                      itemCount: sources.length,
-                      itemBuilder: (context, i) => _SourceTile(
-                        source: sources[i],
-                        thumbnail: _thumbnailFor(sources[i]),
-                        selected: sources[i].id == _selectedId,
-                        onTap: () => _onTileTap(sources[i].id),
-                      ),
-                    ),
-            ),
+                        )
+                      : sources.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.all(48),
+                          child: Center(child: Text(l10n.screenShareNoSources)),
+                        )
+                      : GridView.builder(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          gridDelegate:
+                              const SliverGridDelegateWithMaxCrossAxisExtent(
+                                maxCrossAxisExtent: 240,
+                                mainAxisSpacing: 12,
+                                crossAxisSpacing: 12,
+                                childAspectRatio: 1.35,
+                              ),
+                          itemCount: sources.length,
+                          itemBuilder: (context, i) => _SourceTile(
+                            source: sources[i],
+                            thumbnail: _thumbnailFor(sources[i]),
+                            selected: sources[i].id == _selectedId,
+                            onTap: () => _onTileTap(sources[i].id),
+                          ),
+                        ),
+                ),
+              ),
 
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-              child: Row(
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Text(
-                    l10n.screenShareQuality,
-                    style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
-                  ),
-                  const SizedBox(width: 8),
-                  DropdownButton<ScreenShareQuality>(
-                    value: _quality,
-                    underline: const SizedBox.shrink(),
-                    borderRadius: BorderRadius.circular(8),
-                    items: [
-                      DropdownMenuItem(
-                        value: ScreenShareQuality.smooth,
-                        child: Text('${l10n.screenShareSmooth} · 30 fps'),
+                  Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        l10n.screenShareQuality,
+                        style: TextStyle(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
                       ),
-                      DropdownMenuItem(
-                        value: ScreenShareQuality.sharp,
-                        child: Text('${l10n.screenShareSharp} · 15 fps'),
+                      _QualityDropdown(
+                        tooltip: l10n.screenShareResolution,
+                        value: _quality.height,
+                        values: ScreenShareQuality.heights,
+                        label: (int height) =>
+                            height == ScreenShareQuality.originalHeight
+                            ? l10n.screenShareOriginal
+                            : '${height}p',
+                        onChanged: (int height) => setState(() {
+                          _quality = _quality.copyWith(height: height);
+                        }),
+                      ),
+                      _QualityDropdown(
+                        tooltip: l10n.screenShareFrameRate,
+                        value: _quality.frameRate,
+                        values: ScreenShareQuality.frameRates,
+                        label: (int frameRate) => '$frameRate fps',
+                        onChanged: (int frameRate) => setState(() {
+                          _quality = _quality.copyWith(frameRate: frameRate);
+                        }),
                       ),
                     ],
-                    onChanged: (ScreenShareQuality? quality) {
-                      if (quality == null) return;
-
-                      setState(() {
-                        _quality = quality;
-                      });
-                    },
                   ),
-                  const Spacer(),
-                  if (widget.isSharing) ...[
-                    TextButton.icon(
-                      style: TextButton.styleFrom(
-                        foregroundColor: theme.colorScheme.error,
+                  Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (widget.isSharing) ...[
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: theme.colorScheme.error,
+                          ),
+                          onPressed: () => Navigator.of(
+                            context,
+                          ).pop(const ScreenShareSelection.stop()),
+                          icon: const Icon(Icons.stop_screen_share, size: 18),
+                          label: Text(l10n.stopScreensharing),
+                        ),
+                      ] else
+                        TextButton(
+                          onPressed: () => Navigator.of(context).pop(),
+                          child: Text(l10n.cancel),
+                        ),
+                      FilledButton.icon(
+                        onPressed: _selectedId == null ? null : _share,
+                        icon: const Icon(Icons.screen_share_outlined, size: 18),
+                        label: Text(l10n.share),
                       ),
-                      onPressed: () => Navigator.of(
-                        context,
-                      ).pop(const ScreenShareSelection.stop()),
-                      icon: const Icon(Icons.stop_screen_share, size: 18),
-                      label: Text(l10n.stopScreensharing),
-                    ),
-                    const SizedBox(width: 8),
-                  ] else
-                    TextButton(
-                      onPressed: () => Navigator.of(context).pop(),
-                      child: Text(l10n.cancel),
-                    ),
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
-                    onPressed: _selectedId == null ? null : _share,
-                    icon: const Icon(Icons.screen_share_outlined, size: 18),
-                    label: Text(l10n.share),
+                    ],
                   ),
                 ],
               ),
@@ -388,6 +404,39 @@ class _ScreenSharePickerState extends State<ScreenSharePicker> {
       ),
     );
   }
+}
+
+class _QualityDropdown extends StatelessWidget {
+  final String tooltip;
+  final int value;
+  final List<int> values;
+  final String Function(int value) label;
+  final ValueChanged<int> onChanged;
+
+  const _QualityDropdown({
+    required this.tooltip,
+    required this.value,
+    required this.values,
+    required this.label,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: tooltip,
+    child: DropdownButton<int>(
+      value: value,
+      underline: const SizedBox.shrink(),
+      borderRadius: BorderRadius.circular(8),
+      items: [
+        for (final int value in values)
+          DropdownMenuItem(value: value, child: Text(label(value))),
+      ],
+      onChanged: (int? value) {
+        if (value != null) onChanged(value);
+      },
+    ),
+  );
 }
 
 class _SourceTile extends StatelessWidget {

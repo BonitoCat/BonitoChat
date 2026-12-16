@@ -31,7 +31,10 @@ class MainActivity : FlutterFragmentActivity() {
     companion object {
         var engine: FlutterEngine? = null
         fun provideEngine(context: Context): FlutterEngine {
-            val eng = engine ?: FlutterEngine(context, emptyArray(), true, false)
+            val eng = engine ?: FlutterEngine(context, emptyArray(), true, false).also {
+                ScreenShareService.register(
+                    context.applicationContext, it.dartExecutor.binaryMessenger)
+            }
             engine = eng
             return eng
         }

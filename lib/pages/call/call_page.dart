@@ -11,12 +11,15 @@ import 'package:fluffychat/config/themes.dart';
 import 'package:fluffychat/l10n/l10n.dart';
 import 'package:fluffychat/pages/call/call_tile.dart';
 import 'package:fluffychat/pages/call/call_view_model.dart';
+import 'package:fluffychat/pages/call/fullscreen_stream.dart';
 import 'package:fluffychat/pages/call/screen_share_picker.dart';
+import 'package:fluffychat/pages/call/screen_share_quality.dart';
 import 'package:fluffychat/pages/call/start_time.dart';
 import 'package:fluffychat/pages/call/utils/get_call_tiles.dart';
 import 'package:fluffychat/utils/localized_exception_extension.dart';
 import 'package:fluffychat/utils/matrix_live_kit_calls/matrix_live_kit_call.dart';
 import 'package:fluffychat/utils/platform_infos.dart';
+import 'package:fluffychat/utils/screen_cast_portal.dart';
 import 'package:fluffychat/widgets/avatar.dart';
 import 'package:fluffychat/widgets/future_loading_dialog.dart';
 import 'package:fluffychat/widgets/matrix.dart';
@@ -68,6 +71,27 @@ class CallPage extends StatelessWidget {
           disabledForegroundColor: theme.colorScheme.onInverseSurface,
         ).merge(iconButtonStyle);
 
+        final fullscreenTile = mini || viewModel.value.fullscreenTrack == null
+            ? null
+            : liveKitRoom
+                  ?.getCallTiles(room)
+                  .firstWhereOrNull(
+                    (tile) => tile.id == viewModel.value.fullscreenTrack,
+                  );
+        final fullscreenVideo = fullscreenTile?.video;
+        final fullscreenTrack = fullscreenVideo?.track;
+        if (fullscreenTrack != null && !fullscreenTrack.muted) {
+          final dimensions = fullscreenVideo?.dimensions;
+          return FullscreenStream(
+            key: ValueKey(fullscreenTile?.id),
+            track: fullscreenTrack,
+            landscape: dimensions == null
+                ? null
+                : dimensions.width > dimensions.height,
+            onClose: () => viewModel.setFullscreenTrack(null),
+          );
+        }
+
         return MediaQuery.removePadding(
           context: context,
           removeBottom: mini,
@@ -91,44 +115,6 @@ class CallPage extends StatelessWidget {
                           : .top;
                     },
                   ),
-                  if (!inLobby)
-                    PopupMenuButton(
-                      itemBuilder: (context) => [
-                        PopupMenuItem(
-                          onTap: () => viewModel.selectCamera(context),
-                          child: Row(
-                            mainAxisSize: .min,
-                            spacing: 12,
-                            children: [
-                              const Icon(Icons.camera_outlined),
-                              Text(L10n.of(context).selectCamera),
-                            ],
-                          ),
-                        ),
-                        PopupMenuItem(
-                          onTap: () => viewModel.selectMicrophone(context),
-                          child: Row(
-                            mainAxisSize: .min,
-                            spacing: 12,
-                            children: [
-                              const Icon(Icons.mic_outlined),
-                              Text(L10n.of(context).selectMicrophone),
-                            ],
-                          ),
-                        ),
-                        PopupMenuItem(
-                          onTap: () => viewModel.selectSpeaker(context),
-                          child: Row(
-                            mainAxisSize: .min,
-                            spacing: 12,
-                            children: [
-                              const Icon(Icons.speaker_phone_outlined),
-                              Text(L10n.of(context).selectSpeaker),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
                 ],
                 titleSpacing: mini ? 0 : null,
                 title: Column(
@@ -335,6 +321,8 @@ class CallPage extends StatelessWidget {
                                               ),
                                           onTap: () => viewModel
                                               .setFocusedTrack(focused.id),
+                                          onFullscreen: () => viewModel
+                                              .setFullscreenTrack(focused.id),
                                         ),
                                       ),
                                       if (tiles.isNotEmpty) ...[
@@ -394,31 +382,42 @@ class CallPage extends StatelessWidget {
                 spacing: mini ? 8 : 16,
                 children: [
                   if (localParticipant != null) ...[
-                    IconButton(
-                      tooltip: L10n.of(context).toggleMicrophone,
-                      style: iconButtonStyle,
-                      onPressed: () => localParticipant.setMicrophoneEnabled(
-                        !localParticipant.isMicrophoneEnabled(),
-                      ),
-                      icon: Icon(
-                        localParticipant.isMicrophoneEnabled()
-                            ? Icons.mic_outlined
-                            : Icons.mic_off_outlined,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: L10n.of(context).toggleCamera,
-                      style: iconButtonStyle,
-                      onPressed: () => localParticipant.setCameraEnabled(
-                        !localParticipant.isCameraEnabled(),
-                      ),
-                      icon: Icon(
-                        localParticipant.isCameraEnabled()
-                            ? Icons.videocam_outlined
-                            : Icons.videocam_off_outlined,
+                    _DeviceButton(
+                      visible: !mini,
+                      icon: Icons.keyboard_arrow_up,
+                      tooltip: L10n.of(context).audioDevices,
+                      onPressed: viewModel.selectAudioDevices,
+                      child: IconButton(
+                        tooltip: L10n.of(context).toggleMicrophone,
+                        style: iconButtonStyle,
+                        onPressed: () => localParticipant.setMicrophoneEnabled(
+                          !localParticipant.isMicrophoneEnabled(),
+                        ),
+                        icon: Icon(
+                          localParticipant.isMicrophoneEnabled()
+                              ? Icons.mic_outlined
+                              : Icons.mic_off_outlined,
+                        ),
                       ),
                     ),
-                    if (!PlatformInfos.isMobile) // TODO: Fix on mobile?
+                    _CameraButton(
+                      viewModel: viewModel,
+                      mini: mini,
+                      child: IconButton(
+                        tooltip: L10n.of(context).toggleCamera,
+                        style: iconButtonStyle,
+                        onPressed: () => localParticipant.setCameraEnabled(
+                          !localParticipant.isCameraEnabled(),
+                        ),
+                        icon: Icon(
+                          localParticipant.isCameraEnabled()
+                              ? Icons.videocam_outlined
+                              : Icons.videocam_off_outlined,
+                        ),
+                      ),
+                    ),
+                    if (!PlatformInfos
+                        .isIOS) // TODO: Needs a broadcast extension
                       IconButton(
                         tooltip: userIsScreensharing
                             ? L10n.of(context).stopScreensharing
@@ -426,45 +425,81 @@ class CallPage extends StatelessWidget {
                         style: userIsScreensharing
                             ? iconButtonStyleActive
                             : iconButtonStyle,
-                        onPressed: () async {
-                          if (!PlatformInfos.isDesktop) {
-                            await localParticipant.setScreenShareEnabled(
-                              !userIsScreensharing,
-                            );
-                            return;
-                          }
+                        onPressed: viewModel.isSelectingScreenShare
+                            ? null
+                            : () async {
+                                if (PlatformInfos.isAndroid) {
+                                  if (!userIsScreensharing) {
+                                    await viewModel.startAndroidScreenShare();
+                                    return;
+                                  }
+                                  await localParticipant.setScreenShareEnabled(
+                                    false,
+                                  );
+                                  viewModel.stopWatchingSharedSource();
+                                  return;
+                                }
+                                if (!PlatformInfos.isDesktop) {
+                                  await localParticipant.setScreenShareEnabled(
+                                    !userIsScreensharing,
+                                  );
+                                  return;
+                                }
 
-                          final ScreenShareSelection? selection =
-                              await ScreenSharePicker.show(
-                                context,
-                                isSharing: userIsScreensharing,
-                              );
-                          if (selection == null) return;
+                                final ScreenShareSelection? selection =
+                                    await ScreenSharePicker.show(
+                                      context,
+                                      isSharing: userIsScreensharing,
+                                    );
+                                if (selection == null) return;
 
-                          if (userIsScreensharing) {
-                            viewModel.stopWatchingSharedSource();
-                            await localParticipant.setScreenShareEnabled(false);
-                          }
-                          if (selection.stop) return;
+                                Future<void> stopCurrentShare() async {
+                                  if (!localParticipant
+                                      .isScreenShareEnabled()) {
+                                    return;
+                                  }
+                                  viewModel.stopWatchingSharedSource();
+                                  await localParticipant.setScreenShareEnabled(
+                                    false,
+                                  );
+                                }
 
-                          final ScreenShareCaptureOptions? options =
-                              selection.options;
-                          if (options == null) return;
+                                // The dialog of the desktop can still be cancelled,
+                                // so the current share is kept until then.
+                                if (selection.stop ||
+                                    !ScreenCastPortal.isUsed) {
+                                  await stopCurrentShare();
+                                }
+                                if (selection.stop) return;
 
-                          final LocalVideoTrack track =
-                              await LocalVideoTrack.createScreenShareTrack(
-                                options,
-                              );
-                          await localParticipant.publishVideoTrack(
-                            track,
-                            publishOptions: selection.publishOptions,
-                          );
+                                final ScreenShareCaptureOptions? options =
+                                    selection.options;
+                                if (options == null) return;
 
-                          final String? sourceId = options.deviceId;
-                          if (sourceId != null) {
-                            viewModel.watchSharedSource(sourceId);
-                          }
-                        },
+                                final LocalVideoTrack? track = await viewModel
+                                    .createScreenShareTrack(options);
+                                if (track == null) return;
+
+                                await stopCurrentShare();
+                                await localParticipant.publishVideoTrack(
+                                  track,
+                                  publishOptions: selection.publishOptions,
+                                );
+
+                                final String? sourceId = options.deviceId;
+                                if (sourceId != null) {
+                                  viewModel.watchSharedSource(sourceId);
+                                }
+
+                                final ScreenShareQuality? quality =
+                                    selection.quality;
+                                if (quality != null) {
+                                  await viewModel.scaleScreenShare(
+                                    track,
+                                    quality,
+                                  );
+                                }
+                              },
                         icon: Icon(
                           userIsScreensharing
                               ? Icons.stop_screen_share
@@ -527,30 +562,40 @@ class CallPage extends StatelessWidget {
                         ),
                       ),
                     ),
-                    IconButton(
-                      tooltip: L10n.of(context).toggleMicrophone,
-                      style: iconButtonStyle,
-                      onPressed: viewModel.value.isLoading
-                          ? null
-                          : viewModel.togglePreviewMic,
-                      icon: Icon(
-                        (viewModel.value.startWithAudio)
-                            ? Icons.mic_outlined
-                            : Icons.mic_off_outlined,
+                    _DeviceButton(
+                      visible: !mini,
+                      icon: Icons.keyboard_arrow_up,
+                      tooltip: L10n.of(context).audioDevices,
+                      onPressed: viewModel.selectAudioDevices,
+                      child: IconButton(
+                        tooltip: L10n.of(context).toggleMicrophone,
+                        style: iconButtonStyle,
+                        onPressed: viewModel.value.isLoading
+                            ? null
+                            : viewModel.togglePreviewMic,
+                        icon: Icon(
+                          (viewModel.value.startWithAudio)
+                              ? Icons.mic_outlined
+                              : Icons.mic_off_outlined,
+                        ),
                       ),
                     ),
-                    IconButton(
-                      tooltip: L10n.of(context).toggleCamera,
-                      style: iconButtonStyle,
-                      onPressed: viewModel.value.isLoading
-                          ? null
-                          : inLobby
-                          ? viewModel.togglePreviewCamera
-                          : null,
-                      icon: Icon(
-                        !(localVideoTrack?.muted ?? true)
-                            ? Icons.videocam_outlined
-                            : Icons.videocam_off_outlined,
+                    _CameraButton(
+                      viewModel: viewModel,
+                      mini: mini,
+                      child: IconButton(
+                        tooltip: L10n.of(context).toggleCamera,
+                        style: iconButtonStyle,
+                        onPressed: viewModel.value.isLoading
+                            ? null
+                            : inLobby
+                            ? viewModel.togglePreviewCamera
+                            : null,
+                        icon: Icon(
+                          !(localVideoTrack?.muted ?? true)
+                              ? Icons.videocam_outlined
+                              : Icons.videocam_off_outlined,
+                        ),
                       ),
                     ),
                   ],
@@ -570,6 +615,99 @@ class CallPage extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Adds a small button for switching the camera to the [child].
+class _CameraButton extends StatelessWidget {
+  final CallViewModel viewModel;
+  final bool mini;
+  final Widget child;
+
+  const _CameraButton({
+    required this.viewModel,
+    required this.mini,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isMobile = PlatformInfos.isMobile;
+    return _DeviceButton(
+      // Phones always start with the front camera, so there is nothing to
+      // switch before the camera is on.
+      visible:
+          !mini &&
+          !viewModel.value.isLoading &&
+          (!isMobile || viewModel.isCameraOn),
+      icon: isMobile ? Icons.cameraswitch_outlined : Icons.keyboard_arrow_up,
+      tooltip: L10n.of(context).selectCamera,
+      onPressed: isMobile
+          ? (_) => viewModel.flipCamera()
+          : viewModel.selectCamera,
+      // Phones can have more than two cameras.
+      onLongPress: isMobile ? viewModel.selectCamera : null,
+      child: child,
+    );
+  }
+}
+
+/// Adds a small button to the corner of the [child].
+class _DeviceButton extends StatelessWidget {
+  final bool visible;
+  final IconData icon;
+  final String tooltip;
+
+  /// These receive the context of the small button, to open a menu there.
+  final void Function(BuildContext context) onPressed;
+  final void Function(BuildContext context)? onLongPress;
+  final Widget child;
+
+  const _DeviceButton({
+    required this.visible,
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+    this.onLongPress,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final onLongPress = this.onLongPress;
+    return Stack(
+      children: [
+        child,
+        if (visible)
+          Positioned(
+            top: 0,
+            right: 0,
+            child: Builder(
+              builder: (context) => IconButton(
+                // The tooltip would be shown on a long press as well.
+                tooltip: onLongPress == null ? tooltip : null,
+                iconSize: 16,
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 24,
+                  height: 24,
+                ),
+                style: IconButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  backgroundColor: theme.colorScheme.inverseSurface,
+                  foregroundColor: theme.colorScheme.onInverseSurface,
+                ),
+                icon: Icon(icon, semanticLabel: tooltip),
+                onPressed: () => onPressed(context),
+                onLongPress: onLongPress == null
+                    ? null
+                    : () => onLongPress(context),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }
