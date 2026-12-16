@@ -554,8 +554,8 @@ static void my_application_activate(GApplication* application) {
   // desktop).
   // If running on X and not using GNOME then just use a traditional title bar
   // in case the window manager does more exotic layout, e.g. tiling.
-  // If running on Wayland assume the header bar will work (may need changing
-  // if future cases occur).
+  // If running on Wayland use a header bar, unless the compositor prefers to
+  // draw the title bar itself, e.g. on KDE.
   gboolean use_header_bar = TRUE;
   // Lines added to the template start
   // Please re-add these lines after updating the linux build files
@@ -564,6 +564,15 @@ static void my_application_activate(GApplication* application) {
   const gchar* gtk_csd_env = g_getenv("GTK_CSD");
   if (gtk_csd_env != nullptr && g_strcmp0(gtk_csd_env, "1") != 0)
     use_header_bar = FALSE;
+#ifdef GDK_WINDOWING_WAYLAND
+  GdkDisplay* display = gtk_widget_get_display(GTK_WIDGET(window));
+  if (gtk_csd_env == nullptr && GDK_IS_WAYLAND_DISPLAY(display) &&
+      gdk_wayland_display_prefers_ssd(display)) {
+    use_header_bar = FALSE;
+    // Disable libhandy, otherwise it adds its own header bar
+    g_setenv("GTK_CSD", "0", TRUE);
+  }
+#endif
   // Lines added to the template end
 #ifdef GDK_WINDOWING_X11
   GdkScreen* screen = gtk_window_get_screen(window);
