@@ -96,6 +96,17 @@ class SettingsSecurityView extends StatelessWidget {
                     onTap: () =>
                         context.go('/rooms/settings/security/ignorelist'),
                   ),
+                  ListTile(
+                    trailing: const Icon(Icons.chevron_right_outlined),
+                    title: Text(L10n.of(context).policyLists),
+                    onTap: () =>
+                        context.go('/rooms/settings/security/policylists'),
+                  ),
+                  ListTile(
+                    trailing: const Icon(Icons.chevron_right_outlined),
+                    title: Text(L10n.of(context).invitePermissions),
+                    onTap: () => context.go('/rooms/settings/security/invites'),
+                  ),
                   if (PlatformInfos.supportsAppLock) ...[
                     Divider(color: theme.dividerColor),
                     ListTile(
@@ -198,6 +209,17 @@ class SettingsSecurityView extends StatelessWidget {
                       Matrix.of(context).client.fingerprintKey.beautified,
                       style: const TextStyle(fontFamily: 'RobotoMono'),
                     ),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.key_outlined),
+                    title: Text(L10n.of(context).exportRoomKeys),
+                    subtitle: Text(L10n.of(context).exportRoomKeysDescription),
+                    onTap: controller.exportRoomKeysAction,
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.upload_file_outlined),
+                    title: Text(L10n.of(context).importRoomKeys),
+                    onTap: controller.importRoomKeysAction,
                   ),
                   if (capabilities?.mChangePassword?.enabled != false ||
                       error != null)

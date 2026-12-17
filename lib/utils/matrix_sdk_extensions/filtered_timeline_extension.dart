@@ -4,6 +4,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import 'package:fluffychat/config/setting_keys.dart';
+import 'package:fluffychat/utils/live_location.dart';
+import 'package:fluffychat/utils/policy_lists.dart';
 import 'package:matrix/matrix.dart';
 
 extension VisibleInGuiExtension on List<Event> {
@@ -39,8 +41,14 @@ extension IsStateExtension on Event {
       !{EventTypes.Reaction, EventTypes.Redaction}.contains(type) &&
       // if we enabled to hide all redacted events, don't show those
       (!AppSettings.hideRedactedEvents.value || !redacted) &&
+      // only the start of a live location gets a map which is then updated
+      type != LiveLocationEvents.beacon &&
+      (type != LiveLocationEvents.info || isLiveLocationStart) &&
+      !room.client.isBannedByPolicyList(senderId) &&
       // if we enabled to hide all unknown events, don't show those
-      (!AppSettings.hideUnknownEvents.value || isEventTypeKnown);
+      (!AppSettings.hideUnknownEvents.value ||
+          isLiveLocationStart ||
+          isEventTypeKnown);
 
   bool get isState => !{EventTypes.Message, EventTypes.Sticker}.contains(type);
 
@@ -49,6 +57,7 @@ extension IsStateExtension on Event {
     EventTypes.Sticker,
     EventTypes.RoomCreate,
     EventTypes.RoomTombstone,
+    LiveLocationEvents.info,
   }.contains(type);
 
   bool get isKnownHiddenStates =>

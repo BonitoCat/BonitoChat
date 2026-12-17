@@ -8,9 +8,13 @@ import 'dart:math';
 import 'package:fluffychat/config/setting_keys.dart';
 import 'package:fluffychat/config/themes.dart';
 import 'package:fluffychat/l10n/l10n.dart';
+import 'package:fluffychat/pages/chat/events/link_preview_card.dart';
+import 'package:fluffychat/pages/chat/events/live_location_content.dart';
 import 'package:fluffychat/pages/chat/events/poll.dart';
 import 'package:fluffychat/pages/chat/events/video_player.dart';
 import 'package:fluffychat/pages/image_viewer/image_viewer.dart';
+import 'package:fluffychat/utils/link_preview.dart';
+import 'package:fluffychat/utils/live_location.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matrix/matrix.dart';
 
@@ -178,26 +182,36 @@ class MessageContent extends StatelessWidget {
             final bigEmotes =
                 !event.isRichMessage && bigEmojis.contains(event.body);
 
+            final previewUrl = LinkPreviewLoader.isEnabledFor(event.room)
+                ? findPreviewableUrl(event.body)
+                : null;
+
             return Padding(
               padding: FluffyThemes.discordStyle
                   ? const EdgeInsets.symmetric(horizontal: 4, vertical: 1)
                   : const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: HtmlMessage(
-                html: html,
+              child: _WithLinkPreview(
+                client: event.room.client,
+                url: previewUrl,
                 textColor: textColor,
-                room: event.room,
-                fontSize: AppConfig.messageFontSize * (bigEmotes ? 5 : 1),
-                linkStyle: TextStyle(
-                  color: linkColor,
-                  fontSize: AppConfig.messageFontSize,
-                  decoration: TextDecoration.underline,
-                  decorationColor: linkColor,
-                ),
-                onOpen: (url) => UrlLauncher(context, url.url).launchUrl(),
-                eventId: event.eventId,
-                checkboxCheckedEvents: event.aggregatedEvents(
-                  timeline,
-                  EventCheckboxRoomExtension.relationshipType,
+                linkColor: linkColor,
+                child: HtmlMessage(
+                  html: html,
+                  textColor: textColor,
+                  room: event.room,
+                  fontSize: AppConfig.messageFontSize * (bigEmotes ? 5 : 1),
+                  linkStyle: TextStyle(
+                    color: linkColor,
+                    fontSize: AppConfig.messageFontSize,
+                    decoration: TextDecoration.underline,
+                    decorationColor: linkColor,
+                  ),
+                  onOpen: (url) => UrlLauncher(context, url.url).launchUrl(),
+                  eventId: event.eventId,
+                  checkboxCheckedEvents: event.aggregatedEvents(
+                    timeline,
+                    EventCheckboxRoomExtension.relationshipType,
+                  ),
                 ),
               ),
             );
@@ -216,6 +230,20 @@ class MessageContent extends StatelessWidget {
           timeline: timeline,
           textColor: textColor,
           linkColor: linkColor,
+        );
+      case LiveLocationEvents.info:
+        if (event.redacted) {
+          return RedactionWidget(
+            event: event,
+            buttonTextColor: buttonTextColor,
+            onInfoTab: onInfoTab,
+            fontSize: fontSize,
+          );
+        }
+        return LiveLocationContent(
+          event: event,
+          timeline: timeline,
+          textColor: textColor,
         );
       case EventTypes.CallInvite:
         return FutureBuilder<User?>(
@@ -251,6 +279,42 @@ class MessageContent extends StatelessWidget {
           },
         );
     }
+  }
+}
+
+class _WithLinkPreview extends StatelessWidget {
+  final Client client;
+  final Uri? url;
+  final Color textColor;
+  final Color linkColor;
+  final Widget child;
+
+  const _WithLinkPreview({
+    required this.client,
+    required this.url,
+    required this.textColor,
+    required this.linkColor,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final url = this.url;
+    if (url == null) return child;
+
+    return Column(
+      crossAxisAlignment: .start,
+      mainAxisSize: .min,
+      children: [
+        child,
+        LinkPreviewCard(
+          client: client,
+          url: url,
+          textColor: textColor,
+          linkColor: linkColor,
+        ),
+      ],
+    );
   }
 }
 

@@ -118,6 +118,19 @@ class ChatInputRow extends StatelessWidget {
                       contentPadding: const EdgeInsets.all(0),
                     ),
                   ),
+                  if (controller.supportsScheduledMessages)
+                    PopupMenuItem(
+                      value: AddPopupMenuActions.schedule,
+                      child: ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: theme.colorScheme.onPrimaryContainer,
+                          foregroundColor: theme.colorScheme.primaryContainer,
+                          child: const Icon(Icons.schedule_send_outlined),
+                        ),
+                        title: Text(L10n.of(context).scheduleMessage),
+                        contentPadding: const EdgeInsets.all(0),
+                      ),
+                    ),
                   PopupMenuDivider(),
                   if (PlatformInfos.isMobile) ...[
                     PopupMenuItem(
@@ -290,6 +303,9 @@ class ChatInputRow extends StatelessWidget {
                       key: Key('send_button'),
                       tooltip: L10n.of(context).send,
                       onPressed: controller.send,
+                      onLongPress: controller.supportsScheduledMessages
+                          ? controller.scheduleMessageAction
+                          : null,
                       style: IconButton.styleFrom(
                         backgroundColor: theme.bubbleColor,
                         foregroundColor: theme.onBubbleColor,

@@ -2908,5 +2908,153 @@
     "addReaction": "Add reaction",
     "@addReaction": {},
     "copyText": "Copy text",
-    "@copyText": {}
+    "@copyText": {},
+    "editHistory": "Edit history",
+    "@editHistory": {},
+    "originalMessage": "Original message",
+    "@originalMessage": {},
+    "threads": "Threads",
+    "@threads": {},
+    "noThreadsYet": "There are no threads in this chat yet",
+    "@noThreadsYet": {},
+    "jumpToDate": "Jump to date",
+    "@jumpToDate": {},
+    "noMessageFoundForDate": "No message found for this date",
+    "@noMessageFoundForDate": {},
+    "linkPreviews": "Link previews",
+    "@linkPreviews": {},
+    "linkPreviewsDescription": "Your server loads a preview for links in unencrypted chats",
+    "@linkPreviewsDescription": {},
+    "linkPreviewsInEncryptedChats": "Link previews in encrypted chats",
+    "@linkPreviewsInEncryptedChats": {},
+    "linkPreviewsInEncryptedChatsDescription": "Your server gets to see the links from your encrypted messages",
+    "@linkPreviewsInEncryptedChatsDescription": {},
+    "scheduleMessage": "Schedule message",
+    "@scheduleMessage": {},
+    "scheduledMessages": "Scheduled messages",
+    "@scheduledMessages": {},
+    "noScheduledMessages": "There are no scheduled messages in this chat",
+    "@noScheduledMessages": {},
+    "messageScheduledFor": "Message will be sent: {time}",
+    "@messageScheduledFor": {
+        "type": "String",
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
+    },
+    "sendNow": "Send now",
+    "@sendNow": {},
+    "pleaseChooseFutureTime": "Please choose a time in the future",
+    "@pleaseChooseFutureTime": {},
+    "writeMessageToSchedule": "Write a message first and then schedule it",
+    "@writeMessageToSchedule": {},
+    "attachmentsCannotBeScheduled": "Attachments can't be scheduled",
+    "@attachmentsCannotBeScheduled": {},
+    "liveLocation": "Live location",
+    "@liveLocation": {},
+    "shareLiveLocation": "Share live location",
+    "@shareLiveLocation": {},
+    "shareLiveLocationDescription": "Your position is only updated while the app is running",
+    "@shareLiveLocationDescription": {},
+    "liveLocationUntil": "Live until {time}",
+    "@liveLocationUntil": {
+        "type": "String",
+        "placeholders": {
+            "time": {
+                "type": "String"
+            }
+        }
+    },
+    "liveLocationEnded": "Live location ended",
+    "@liveLocationEnded": {},
+    "waitingForLiveLocation": "Waiting for the first position...",
+    "@waitingForLiveLocation": {},
+    "stopSharingLocation": "Stop sharing",
+    "@stopSharingLocation": {},
+    "exportRoomKeys": "Export message keys",
+    "@exportRoomKeys": {},
+    "exportRoomKeysDescription": "Saves the keys of your encrypted messages in a file which other Matrix apps can read too",
+    "@exportRoomKeysDescription": {},
+    "importRoomKeys": "Import message keys",
+    "@importRoomKeys": {},
+    "keyFilePassphrase": "Passphrase for the key file",
+    "@keyFilePassphrase": {},
+    "keyFilePassphraseDescription": "Anyone with this file and the passphrase can read your encrypted messages.",
+    "@keyFilePassphraseDescription": {},
+    "passphraseTooShort": "Please use at least {count} characters",
+    "@passphraseTooShort": {
+        "type": "String",
+        "placeholders": {
+            "count": {
+                "type": "String"
+            }
+        }
+    },
+    "passphrasesDoNotMatch": "The passphrases do not match",
+    "@passphrasesDoNotMatch": {},
+    "invalidKeyFileOrPassphrase": "Wrong passphrase or not a valid key file",
+    "@invalidKeyFileOrPassphrase": {},
+    "roomKeysImported": "Imported message keys: {count}",
+    "@roomKeysImported": {
+        "type": "String",
+        "placeholders": {
+            "count": {
+                "type": "String"
+            }
+        }
+    },
+    "invitePermissions": "Who can invite you",
+    "@invitePermissions": {},
+    "blockAllInvites": "Block all invitations",
+    "@blockAllInvites": {},
+    "blockAllInvitesDescription": "Nobody can invite you to a chat anymore",
+    "@blockAllInvitesDescription": {},
+    "blockAllInvitesExceptDescription": "Only users and servers which you allow below can invite you",
+    "@blockAllInvitesExceptDescription": {},
+    "alwaysAllowed": "Always allowed",
+    "@alwaysAllowed": {},
+    "alwaysBlocked": "Always blocked",
+    "@alwaysBlocked": {},
+    "userIdOrServer": "User ID or server",
+    "@userIdOrServer": {},
+    "invitePermissionsNotSupported": "Your server does not support this",
+    "@invitePermissionsNotSupported": {},
+    "policyLists": "Shared block lists",
+    "@policyLists": {},
+    "policyListsDescription": "Hides messages and invitations from everyone on these lists. Other people maintain the lists, so only add those you trust.",
+    "@policyListsDescription": {},
+    "policyListAddress": "Address of the list",
+    "@policyListAddress": {},
+    "policyListRules": "Rules: {count}",
+    "@policyListRules": {
+        "type": "String",
+        "placeholders": {
+            "count": {
+                "type": "String"
+            }
+        }
+    },
+    "add": "Add",
+    "@add": {},
+    "chatWidgets": "Widgets",
+    "@chatWidgets": {},
+    "noChatWidgets": "There are no widgets in this chat",
+    "@noChatWidgets": {},
+    "addChatWidget": "Add widget",
+    "@addChatWidget": {},
+    "chatWidgetAddress": "Address of the widget",
+    "@chatWidgetAddress": {},
+    "openChatWidget": "Open widget?",
+    "@openChatWidget": {},
+    "openChatWidgetDescription": "This opens in your browser. The website may receive your user ID, your name and the ID of this chat:\n\n{url}",
+    "@openChatWidgetDescription": {
+        "type": "String",
+        "placeholders": {
+            "url": {
+                "type": "String"
+            }
+        }
+    }
 }

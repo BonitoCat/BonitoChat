@@ -42,6 +42,20 @@ class SettingsChatView extends StatelessWidget {
                 setting: AppSettings.renderHtml,
               ),
               SettingsSwitchListTile.adaptive(
+                title: L10n.of(context).linkPreviews,
+                subtitle: L10n.of(context).linkPreviewsDescription,
+                setting: AppSettings.linkPreviews,
+                onChanged: (_) => controller.updateState(),
+              ),
+              if (AppSettings.linkPreviews.value)
+                SettingsSwitchListTile.adaptive(
+                  title: L10n.of(context).linkPreviewsInEncryptedChats,
+                  subtitle: L10n.of(
+                    context,
+                  ).linkPreviewsInEncryptedChatsDescription,
+                  setting: AppSettings.linkPreviewsInEncryptedChats,
+                ),
+              SettingsSwitchListTile.adaptive(
                 title: L10n.of(context).hideRedactedMessages,
                 subtitle: L10n.of(context).hideRedactedMessagesBody,
                 setting: AppSettings.hideRedactedEvents,

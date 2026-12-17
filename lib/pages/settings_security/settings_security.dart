@@ -3,8 +3,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import 'dart:convert';
+
 import 'package:fluffychat/config/setting_keys.dart';
 import 'package:fluffychat/l10n/l10n.dart';
+import 'package:fluffychat/utils/file_selector.dart';
+import 'package:fluffychat/utils/matrix_sdk_extensions/matrix_file_extension.dart';
+import 'package:fluffychat/utils/megolm_key_file.dart';
 import 'package:fluffychat/widgets/adaptive_dialogs/show_ok_cancel_alert_dialog.dart';
 import 'package:fluffychat/widgets/adaptive_dialogs/show_text_input_dialog.dart';
 import 'package:fluffychat/widgets/app_lock.dart';
@@ -150,6 +155,96 @@ class SettingsSecurityController extends State<SettingsSecurity> {
         future: () => matrix.client.logout(),
       );
     }
+  }
+
+  static const int _minPassphraseLength = 8;
+
+  Future<void> exportRoomKeysAction() async {
+    final l10n = L10n.of(context);
+    final client = Matrix.of(context).client;
+    final passphrase = await showTextInputDialog(
+      useRootNavigator: false,
+      context: context,
+      title: l10n.keyFilePassphrase,
+      message: l10n.keyFilePassphraseDescription,
+      okLabel: l10n.next,
+      cancelLabel: l10n.cancel,
+      obscureText: true,
+      maxLines: 1,
+      minLines: 1,
+      autocorrect: false,
+      validator: (input) => input.length >= _minPassphraseLength
+          ? null
+          : l10n.passphraseTooShort(_minPassphraseLength.toString()),
+    );
+    if (passphrase == null || passphrase.length < _minPassphraseLength) return;
+    if (!mounted) return;
+
+    final repeated = await showTextInputDialog(
+      useRootNavigator: false,
+      context: context,
+      title: l10n.repeatPassphrase,
+      okLabel: l10n.ok,
+      cancelLabel: l10n.cancel,
+      obscureText: true,
+      maxLines: 1,
+      minLines: 1,
+      autocorrect: false,
+      validator: (input) =>
+          input == passphrase ? null : l10n.passphrasesDoNotMatch,
+    );
+    if (repeated != passphrase || !mounted) return;
+
+    final result = await showFutureLoadingDialog(
+      context: context,
+      future: () => client.exportRoomKeys(passphrase),
+    );
+    final file = result.result;
+    if (file == null || !mounted) return;
+
+    await MatrixFile(
+      bytes: utf8.encode(file),
+      name: 'matrix-keys-${client.userID!.localpart}.txt',
+      mimeType: 'text/plain',
+    ).save(context);
+  }
+
+  Future<void> importRoomKeysAction() async {
+    final l10n = L10n.of(context);
+    final client = Matrix.of(context).client;
+    final scaffoldMessenger = ScaffoldMessenger.of(context);
+    final files = await selectFiles(context, title: l10n.importRoomKeys);
+    if (files.isEmpty || !mounted) return;
+
+    final passphrase = await showTextInputDialog(
+      useRootNavigator: false,
+      context: context,
+      title: l10n.keyFilePassphrase,
+      okLabel: l10n.ok,
+      cancelLabel: l10n.cancel,
+      obscureText: true,
+      maxLines: 1,
+      minLines: 1,
+      autocorrect: false,
+    );
+    if (passphrase == null || passphrase.isEmpty || !mounted) return;
+
+    final result = await showFutureLoadingDialog(
+      context: context,
+      future: () async {
+        final bytes = await files.single.readAsBytes();
+        return client.importRoomKeys(
+          utf8.decode(bytes, allowMalformed: true),
+          passphrase,
+        );
+      },
+    );
+    final count = result.result;
+    if (count == null) return;
+
+    scaffoldMessenger.showSnackBar(
+      SnackBar(content: Text(l10n.roomKeysImported(count.toString()))),
+    );
   }
 
   Future<void> dehydrateAction() => Matrix.of(context).dehydrateAction(context);

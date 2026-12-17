@@ -14,6 +14,7 @@ import 'package:fluffychat/widgets/avatar.dart';
 import 'package:fluffychat/widgets/future_loading_dialog.dart';
 import 'package:fluffychat/widgets/mxc_image.dart';
 import 'package:flutter_linkify/flutter_linkify.dart';
+import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:highlight/highlight.dart' show highlight;
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as parser;
@@ -156,6 +157,33 @@ class HtmlMessage extends StatelessWidget {
     );
   }
 
+  InlineSpan _renderMath(String latex, {required bool isBlock}) {
+    final formula = Math.tex(
+      latex,
+      mathStyle: isBlock ? MathStyle.display : MathStyle.text,
+      textStyle: TextStyle(fontSize: fontSize, color: textColor),
+      onErrorFallback: (_) => Text(
+        latex,
+        style: TextStyle(
+          fontSize: fontSize,
+          color: textColor,
+          fontFamily: 'RobotoMono',
+        ),
+      ),
+    );
+
+    return WidgetSpan(
+      alignment: PlaceholderAlignment.middle,
+      child: Semantics(
+        label: latex,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: formula,
+        ),
+      ),
+    );
+  }
+
   /// Transforms a Node to an InlineSpan.
   InlineSpan _renderHtml(dom.Node node, BuildContext context, {int depth = 1}) {
     // We must not render elements nested more than 100 elements deep:
@@ -178,6 +206,11 @@ class HtmlMessage extends StatelessWidget {
         linkStyle: linkStyle,
         onOpen: onOpen,
       );
+    }
+
+    final latex = node.attributes['data-mx-maths'];
+    if (latex != null && {'span', 'div'}.contains(node.localName)) {
+      return _renderMath(latex, isBlock: node.localName == 'div');
     }
 
     switch (node.localName) {

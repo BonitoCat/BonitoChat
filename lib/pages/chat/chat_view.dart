@@ -134,7 +134,11 @@ class ChatView extends StatelessWidget {
                         icon: Icon(Icons.call_outlined),
                         onPressed: controller.startOrJoinVideoCall,
                       ),
-                    ChatSettingsPopupMenu(controller.room, true),
+                    ChatSettingsPopupMenu(
+                      controller.room,
+                      true,
+                      chatController: controller,
+                    ),
                   ],
                 ],
                 bottom: PreferredSize(
