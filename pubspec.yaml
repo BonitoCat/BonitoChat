@@ -94,6 +94,7 @@ dependencies:
   uuid: ^4.6.0
   video_player: ^2.14.1
   wakelock_plus: ^1.8.0
+  window_manager: ^0.5.2
 
 dev_dependencies:
   dart_code_linter: ^4.4.4

@@ -5,9 +5,11 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:collection/collection.dart';
 import 'package:fluffychat/l10n/l10n.dart';
+import 'package:fluffychat/pages/call/call_view_model.dart';
 import 'package:fluffychat/utils/client_manager.dart';
 import 'package:fluffychat/utils/desktop_tray.dart';
 import 'package:fluffychat/utils/init_with_restore.dart';
@@ -207,7 +209,13 @@ class MatrixState extends State<Matrix> {
   @override
   void initState() {
     super.initState();
-    _listener = AppLifecycleListener(onStateChange: didChangeAppLifecycleState);
+    _listener = AppLifecycleListener(
+      onStateChange: didChangeAppLifecycleState,
+      onExitRequested: () async {
+        await leaveActiveCall();
+        return AppExitResponse.exit;
+      },
+    );
     initMatrix();
   }
 
@@ -375,11 +383,17 @@ class MatrixState extends State<Matrix> {
       );
     }
 
-    await DesktopTray.init(() => widget.clients);
+    await DesktopTray.init(() => widget.clients, onClose: leaveActiveCall);
 
     for (final c in widget.clients) {
       _registerSubs(c.clientName);
     }
+  }
+
+  /// Leaves the current call because the app is being closed.
+  Future<void> leaveActiveCall() async {
+    await CallViewModel.current?.leave();
+    if (mounted) activeCallRoomId.value = null;
   }
 
   void didChangeAppLifecycleState(AppLifecycleState state) {

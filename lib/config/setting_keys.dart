@@ -44,8 +44,15 @@ enum AppSettings<T> {
   sendPublicReadReceipts<bool>('chat.fluffy.send_public_read_receipts', true),
   swipeRightToLeftToReply<bool>('chat.fluffy.swipeRightToLeftToReply', true),
   sendOnEnter<bool>('chat.fluffy.send_on_enter', false),
+
+  /// Height in pixels; 0 = resolution of the source.
+  screenShareHeight<int>('dev.bonito.screen_share_height', 1080),
+  screenShareFrameRate<int>('dev.bonito.screen_share_frame_rate', 30),
   startInTray<bool>('dev.bonito.start_in_tray', true),
   displayNavigationRail<bool>('chat.fluffy.display_navigation_rail', false),
+
+  /// Width of the chat list in column mode; 0 = platform default.
+  chatListWidth<double>('dev.bonito.chat_list_width', 0),
   shareKeysWith<String>('chat.fluffy.share_keys_with_2', 'all'),
   noEncryptionWarningShown<bool>(
     'chat.fluffy.no_encryption_warning_shown',

@@ -18,6 +18,7 @@ abstract class DesktopTray {
       {};
 
   static List<Client> Function()? _clients;
+  static Future<void> Function()? _onClose;
   static int _lastUnreadCount = -1;
   static String _lastIcon = '';
   static L10n? _l10n;
@@ -29,12 +30,18 @@ abstract class DesktopTray {
 
   static bool get isSupported => PlatformInfos.isLinux;
 
-  static Future<void> init(List<Client> Function() clients) async {
+  /// [onClose] is called when the window is closed to the tray, and before the
+  /// app quits.
+  static Future<void> init(
+    List<Client> Function() clients, {
+    required Future<void> Function() onClose,
+  }) async {
     if (!isSupported) return;
     if (_initialized) return;
 
     _initialized = true;
     _clients = clients;
+    _onClose = onClose;
     _channel.setMethodCallHandler(_handleMethodCall);
 
     final L10n l10n = await lookupL10n(PlatformDispatcher.instance.locale);
@@ -176,6 +183,10 @@ abstract class DesktopTray {
   static Future<dynamic> _handleMethodCall(MethodCall call) async {
     if (call.method == 'windowHidden') {
       isWindowVisible = false;
+      return null;
+    }
+    if (call.method == 'windowClosed' || call.method == 'prepareQuit') {
+      await _onClose?.call();
       return null;
     }
     if (call.method != 'windowShown') return null;

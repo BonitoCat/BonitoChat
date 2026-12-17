@@ -30,6 +30,13 @@ abstract class PlatformInfos {
   /// For desktops which don't support ChachedNetworkImage yet
   static bool get isBetaDesktop => isWindows || isLinux;
 
+  /// Same check as in WebRTC, which uses it to choose the screen capturer.
+  static bool get isWayland =>
+      isLinux &&
+      (Platform.environment['XDG_SESSION_TYPE']?.startsWith('wayland') ??
+          false) &&
+      Platform.environment.containsKey('WAYLAND_DISPLAY');
+
   static bool get isDesktop => isLinux || isWindows || isMacOS;
 
   static bool get usesTouchscreen => !isMobile;

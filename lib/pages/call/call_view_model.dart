@@ -9,6 +9,8 @@ import 'dart:math';
 
 import 'package:collection/collection.dart';
 import 'package:fluffychat/l10n/l10n.dart';
+import 'package:fluffychat/pages/call/screen_share_quality.dart';
+import 'package:fluffychat/utils/android_screen_share.dart';
 import 'package:fluffychat/utils/call_kit_params.dart';
 import 'package:fluffychat/utils/error_reporter.dart';
 import 'package:fluffychat/utils/matrix_live_kit_calls/call_keys_event_content.dart';
@@ -16,6 +18,7 @@ import 'package:fluffychat/utils/matrix_live_kit_calls/matrix_live_kit_call.dart
 import 'package:fluffychat/utils/matrix_live_kit_calls/matrix_live_kit_call_member.dart';
 import 'package:fluffychat/utils/platform_infos.dart';
 import 'package:fluffychat/utils/position_from_build_context.dart';
+import 'package:fluffychat/utils/screen_cast_portal.dart';
 import 'package:fluffychat/widgets/future_loading_dialog.dart';
 import 'package:fluffychat/widgets/matrix.dart';
 import 'package:flutter/foundation.dart';
@@ -28,6 +31,8 @@ import 'package:matrix/matrix.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 class CallViewModelState {
+  /// The tile of the stream which is shown in full screen.
+  String? fullscreenTrack;
   lk.Room? room;
   lk.LocalVideoTrack? localVideoTrack;
   bool inLobby = false;
@@ -53,8 +58,18 @@ class CallViewModel extends ValueNotifier<CallViewModelState> {
 
   lk.BaseKeyProvider? _keyProvider;
 
+  /// The call which is currently open.
+  static CallViewModel? current;
+
   CallViewModel({required this.room}) : super(CallViewModelState()) {
+    current = this;
     _init();
+  }
+
+  void setFullscreenTrack(String? trackId) {
+    if (_disposed || value.fullscreenTrack == trackId) return;
+    value.fullscreenTrack = trackId;
+    notifyListeners();
   }
 
   void setFocusedTrack(String trackId) {
@@ -275,7 +290,9 @@ class CallViewModel extends ValueNotifier<CallViewModelState> {
       track.removeListener(notifyListeners);
       await track.stop();
     }
-    value.localVideoTrack = await lk.LocalVideoTrack.createCameraTrack();
+    value.localVideoTrack = await lk.LocalVideoTrack.createCameraTrack(
+      _cameraOptions,
+    );
     value.localVideoTrack?.addListener(notifyListeners);
 
     notifyListeners();
@@ -357,6 +374,12 @@ class CallViewModel extends ValueNotifier<CallViewModelState> {
       await _createKeyAndShare();
 
       final bool startWithVideo = value.localVideoTrack?.muted == false;
+      final lk.VideoCaptureOptions? previewOptions =
+          value.localVideoTrack?.currentOptions;
+      final lk.CameraCaptureOptions? cameraOptions =
+          previewOptions is lk.CameraCaptureOptions
+          ? previewOptions
+          : _cameraOptions;
       final startWithAudio = value.startWithAudio;
       await value.localVideoTrack?.stop();
       await value.localVideoTrack?.dispose();
@@ -367,11 +390,15 @@ class CallViewModel extends ValueNotifier<CallViewModelState> {
         credentials.jwt,
         fastConnectOptions: lk.FastConnectOptions(
           microphone: lk.TrackOption(
-            track: startWithAudio ? await lk.LocalAudioTrack.create() : null,
+            track: startWithAudio
+                ? await lk.LocalAudioTrack.create(
+                    value.room!.roomOptions.defaultAudioCaptureOptions,
+                  )
+                : null,
           ),
           camera: lk.TrackOption(
             track: startWithVideo
-                ? await lk.LocalVideoTrack.createCameraTrack()
+                ? await lk.LocalVideoTrack.createCameraTrack(cameraOptions)
                 : null,
           ),
         ),
@@ -431,6 +458,42 @@ class CallViewModel extends ValueNotifier<CallViewModelState> {
     }
   }
 
+  static const Duration _leaveTimeout = Duration(seconds: 4);
+
+  Future<void>? _leaving;
+
+  /// Leaves the call without any UI, to be used when the app is being closed.
+  Future<void> leave() => _leaving ??= _leave();
+
+  /// Both steps run at once, so that one failing does not prevent the other.
+  Future<void> _leave() async {
+    final lk.Room? liveKitRoom = value.room;
+    if (liveKitRoom == null) return;
+
+    value.room = null;
+    liveKitRoom.removeListener(notifyListeners);
+    stopWatchingSharedSource();
+
+    Future<void> attempt(String step, Future<void> Function() action) async {
+      try {
+        await action().timeout(_leaveTimeout);
+      } catch (e, s) {
+        Logs().w('Unable to $step while closing the app', e, s);
+      }
+    }
+
+    await Future.wait([
+      attempt('disconnect from the call', () async {
+        if (liveKitRoom.connectionState != lk.ConnectionState.disconnected) {
+          await liveKitRoom.disconnect();
+        }
+        await liveKitRoom.dispose();
+      }),
+      if (room.ownMatrixRtcMembership != null)
+        attempt('leave the call', room.leaveMatrixRtcCall),
+    ]);
+  }
+
   Future<void> close(BuildContext context) async {
     _playLeaveSound();
     final liveKitRoom = value.room;
@@ -461,6 +524,15 @@ class CallViewModel extends ValueNotifier<CallViewModelState> {
   void watchSharedSource(String sourceId) {
     stopWatchingSharedSource();
 
+    // The only source is a placeholder then, and requesting the windows would
+    // crash the app.
+    if (ScreenCastPortal.isUsed) {
+      _portalClosedSub = ScreenCastPortal.onClosed.listen((String session) {
+        if (session == _portalSession) _endScreenShareBecauseSourceVanished();
+      });
+      return;
+    }
+
     _sharedSourceRemovedSub = rtc.desktopCapturer.onRemoved.stream.listen((
       rtc.DesktopCapturerSource source,
     ) {
@@ -476,11 +548,117 @@ class CallViewModel extends ValueNotifier<CallViewModelState> {
     );
   }
 
+  StreamSubscription<String>? _portalClosedSub;
+  String? _portalSession;
+
+  /// Whether the dialog of the desktop for choosing a source is open.
+  bool isSelectingScreenShare = false;
+
+  bool _disposed = false;
+
+  StreamSubscription<void>? _androidEndedSub;
+
+  /// Shares the screen on Android, where it is chosen in a system dialog. The
+  /// quality is the default one.
+  Future<void> startAndroidScreenShare() async {
+    final ScreenShareQuality quality = ScreenShareQuality.load();
+
+    isSelectingScreenShare = true;
+    notifyListeners();
+    lk.LocalVideoTrack? track;
+    bool published = false;
+    try {
+      if (!await AndroidScreenShare.start() || _disposed) return;
+
+      track = await lk.LocalVideoTrack.createScreenShareTrack(
+        quality.captureOptions(),
+      );
+      final lk.LocalParticipant? participant = value.room?.localParticipant;
+      if (participant == null || _disposed) return;
+
+      _androidEndedSub?.cancel();
+      _androidEndedSub = AndroidScreenShare.onEnded.listen(
+        (_) => _endScreenShareBecauseSourceVanished(),
+      );
+      await participant.publishVideoTrack(
+        track,
+        publishOptions: quality.publishOptions,
+      );
+      published = true;
+      if (_androidEndedSub == null) {
+        // Ended by the user while publishing.
+        await participant.setScreenShareEnabled(false);
+        return;
+      }
+      await scaleScreenShare(track, quality);
+    } finally {
+      isSelectingScreenShare = false;
+      if (!published) {
+        await track?.stop();
+        await AndroidScreenShare.stop();
+      }
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  /// Creates the track for sharing the screen. On Wayland this waits until the
+  /// user has chosen a source and returns null if they cancel.
+  Future<lk.LocalVideoTrack?> createScreenShareTrack(
+    lk.ScreenShareCaptureOptions options,
+  ) async {
+    if (!ScreenCastPortal.isUsed) {
+      return lk.LocalVideoTrack.createScreenShareTrack(options);
+    }
+
+    isSelectingScreenShare = true;
+    notifyListeners();
+    try {
+      final Future<String?> selection = ScreenCastPortal.waitForSelection();
+      final lk.LocalVideoTrack track =
+          await lk.LocalVideoTrack.createScreenShareTrack(options);
+      final String? session = await selection;
+      if (session == null || _disposed) {
+        await track.stop();
+        return null;
+      }
+
+      _portalSession = session;
+      return track;
+    } finally {
+      isSelectingScreenShare = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   void stopWatchingSharedSource() {
+    _portalClosedSub?.cancel();
+    _portalClosedSub = null;
+    if (AndroidScreenShare.isUsed) {
+      _androidEndedSub?.cancel();
+      _androidEndedSub = null;
+      AndroidScreenShare.stop();
+    }
     _sharedSourceWatchTimer?.cancel();
     _sharedSourceWatchTimer = null;
     _sharedSourceRemovedSub?.cancel();
     _sharedSourceRemovedSub = null;
+    _screenShareScaler?.dispose();
+    _screenShareScaler = null;
+  }
+
+  ScreenShareScaler? _screenShareScaler;
+
+  Future<void> scaleScreenShare(
+    lk.LocalVideoTrack track,
+    ScreenShareQuality quality,
+  ) async {
+    final lk.Room? room = value.room;
+    if (room == null) return;
+
+    await _screenShareScaler?.dispose();
+    final ScreenShareScaler scaler = ScreenShareScaler(track, quality);
+    _screenShareScaler = scaler;
+    await scaler.start(room);
   }
 
   Future<void> _endScreenShareBecauseSourceVanished() async {
@@ -496,6 +674,8 @@ class CallViewModel extends ValueNotifier<CallViewModelState> {
 
   @override
   void dispose() {
+    _disposed = true;
+    if (current == this) current = null;
     stopWatchingSharedSource();
     _onCallEncryptionKeysSub?.cancel();
     _onCallMembersChanged?.cancel();
@@ -563,40 +743,46 @@ class CallViewModel extends ValueNotifier<CallViewModelState> {
     return await showMenu<lk.MediaDevice>(
       context: context,
       position: context.position,
-      items: devices.isEmpty
-          ? [
-              PopupMenuItem(
-                enabled: false,
-                child: Text(L10n.of(context).noDevicesFound),
-              ),
-            ]
-          : devices
-                .map(
-                  (device) => PopupMenuItem(
-                    value: device,
-                    child: Row(
-                      mainAxisSize: .min,
-                      spacing: 12,
-                      children: [
-                        Icon(
-                          device.deviceId == activeDeviceId
-                              ? Icons.check_circle_outlined
-                              : Icons.circle_outlined,
-                        ),
-                        Expanded(
-                          child: Text(
-                            device.label,
-                            maxLines: 1,
-                            overflow: .ellipsis,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                )
-                .toList(),
+      items: _deviceMenuItems(context, devices, activeDeviceId),
     );
   }
+
+  List<PopupMenuItem<lk.MediaDevice>> _deviceMenuItems(
+    BuildContext context,
+    List<lk.MediaDevice> devices,
+    String? activeDeviceId,
+  ) => devices.isEmpty
+      ? [
+          PopupMenuItem(
+            enabled: false,
+            child: Text(L10n.of(context).noDevicesFound),
+          ),
+        ]
+      : devices
+            .map(
+              (device) => PopupMenuItem(
+                value: device,
+                child: Row(
+                  mainAxisSize: .min,
+                  spacing: 12,
+                  children: [
+                    Icon(
+                      device.deviceId == activeDeviceId
+                          ? Icons.check_circle_outlined
+                          : Icons.circle_outlined,
+                    ),
+                    Expanded(
+                      child: Text(
+                        device.label,
+                        maxLines: 1,
+                        overflow: .ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+            .toList();
 
   Future<void> selectCamera(BuildContext context) async {
     final devices = await lk.Hardware.instance.videoInputs();
@@ -607,32 +793,118 @@ class CallViewModel extends ValueNotifier<CallViewModelState> {
       value.room?.selectedVideoInputDeviceId,
     );
     if (source == null) return;
-    await value.room?.setVideoInputDevice(source);
+    await _useCamera(source);
   }
 
-  Future<void> selectMicrophone(BuildContext context) async {
-    final devices = await lk.Hardware.instance.audioInputs();
-    if (!context.mounted) return;
-    final source = await _selectMediaDevice(
-      context,
-      devices,
-      value.room?.selectedAudioInputDeviceId,
-    );
-    if (source == null) return;
-    await value.room?.setAudioInputDevice(source);
+  lk.CameraCaptureOptions? get _cameraOptions =>
+      value.room?.roomOptions.defaultCameraCaptureOptions;
+
+  /// The track of the own camera, if it is turned on.
+  lk.LocalVideoTrack? get _cameraTrack {
+    if (value.inLobby) return value.localVideoTrack;
+    final lk.Track? track = value.room?.localParticipant
+        ?.getTrackPublicationBySource(lk.TrackSource.camera)
+        ?.track;
+    return track is lk.LocalVideoTrack ? track : null;
   }
 
-  Future<void> selectSpeaker(BuildContext context) async {
-    final devices = await lk.Hardware.instance.audioOutputs();
+  bool get isCameraOn => _cameraTrack?.muted == false;
+
+  Future<void> _useCamera(lk.MediaDevice device) async {
+    final lk.Room? liveKitRoom = value.room;
+    if (liveKitRoom == null) return;
+
+    // LiveKit would start a camera which is turned off when switching it. The
+    // track is created again with the new camera once it is turned on.
+    final lk.LocalTrackPublication? publication = liveKitRoom.localParticipant
+        ?.getTrackPublicationBySource(lk.TrackSource.camera);
+    if (publication != null && publication.muted) {
+      await liveKitRoom.localParticipant?.removePublishedTrack(publication.sid);
+    }
+    await liveKitRoom.setVideoInputDevice(device);
+
+    final lk.LocalVideoTrack? track = _cameraTrack;
+    if (track == null || track.muted) return;
+    if (value.inLobby) {
+      await _restartPreview(_cameraOptions);
+      return;
+    }
+
+    // LiveKit only switches the first video, which can be the shared screen.
+    if (track.currentOptions.deviceId != device.deviceId) {
+      await track.switchCamera(device.deviceId);
+    }
+    notifyListeners();
+  }
+
+  /// Switches between the front and the back camera.
+  Future<void> flipCamera() async {
+    final lk.LocalVideoTrack? track = _cameraTrack;
+    final lk.VideoCaptureOptions? options = track?.currentOptions;
+    if (track == null || options is! lk.CameraCaptureOptions) return;
+
+    final lk.CameraPosition position = options.cameraPosition.switched();
+    if (value.inLobby) {
+      await _restartPreview(lk.CameraCaptureOptions(cameraPosition: position));
+      return;
+    }
+
+    await track.setCameraPosition(position);
+    notifyListeners();
+  }
+
+  /// The preview is not published, so LiveKit cannot switch its camera.
+  Future<void> _restartPreview(lk.CameraCaptureOptions? options) async {
+    final lk.LocalVideoTrack? oldTrack = value.localVideoTrack;
+    value.localVideoTrack = null;
+    notifyListeners();
+    oldTrack?.removeListener(notifyListeners);
+    await oldTrack?.stop();
+    await oldTrack?.dispose();
+
+    value.localVideoTrack = await lk.LocalVideoTrack.createCameraTrack(options);
+    value.localVideoTrack?.addListener(notifyListeners);
+    notifyListeners();
+  }
+
+  /// Opens a menu with all microphones and speakers.
+  Future<void> selectAudioDevices(BuildContext context) async {
+    final List<lk.MediaDevice> microphones = await lk.Hardware.instance
+        .audioInputs();
+    final List<lk.MediaDevice> speakers = await lk.Hardware.instance
+        .audioOutputs();
     if (!context.mounted) return;
-    if (devices.isEmpty && PlatformInfos.isMobile) {
-      final preferSpeaker = lk.AudioManager.instance.isSpeakerOutputPreferred;
-      final toggle = await showMenu<bool>(
-        context: context,
-        position: context.position,
-        items: [
+
+    final L10n l10n = L10n.of(context);
+    final bool preferSpeaker =
+        lk.AudioManager.instance.isSpeakerOutputPreferred;
+    PopupMenuItem<lk.MediaDevice> header(IconData icon, String title) =>
+        PopupMenuItem(
+          enabled: false,
+          child: Row(
+            mainAxisSize: .min,
+            spacing: 12,
+            children: [Icon(icon), Text(title)],
+          ),
+        );
+
+    final lk.MediaDevice? device = await showMenu<lk.MediaDevice>(
+      context: context,
+      position: context.position,
+      items: [
+        header(Icons.mic_outlined, l10n.selectMicrophone),
+        ..._deviceMenuItems(
+          context,
+          microphones,
+          value.room?.selectedAudioInputDeviceId,
+        ),
+        const PopupMenuDivider(),
+        header(Icons.volume_up_outlined, l10n.selectSpeaker),
+        if (speakers.isEmpty && PlatformInfos.isMobile)
           PopupMenuItem(
-            value: true,
+            onTap: () => lk.AudioManager.instance.setSpeakerOutputPreferred(
+              !preferSpeaker,
+            ),
             child: Row(
               mainAxisSize: .min,
               spacing: 12,
@@ -644,26 +916,28 @@ class CallViewModel extends ValueNotifier<CallViewModelState> {
                 ),
                 Expanded(
                   child: Text(
-                    L10n.of(context).preferSpeaker,
+                    l10n.preferSpeaker,
                     maxLines: 1,
                     overflow: .ellipsis,
                   ),
                 ),
               ],
             ),
+          )
+        else
+          ..._deviceMenuItems(
+            context,
+            speakers,
+            value.room?.selectedAudioOutputDeviceId,
           ),
-        ],
-      );
-      if (toggle == null) return;
-      await lk.AudioManager.instance.setSpeakerOutputPreferred(!preferSpeaker);
-      return;
-    }
-    final source = await _selectMediaDevice(
-      context,
-      devices,
-      value.room?.selectedAudioOutputDeviceId,
+      ],
     );
-    if (source == null) return;
-    await value.room?.setAudioOutputDevice(source);
+    if (device == null) return;
+
+    if (device.kind == 'audiooutput') {
+      await value.room?.setAudioOutputDevice(device);
+    } else {
+      await value.room?.setAudioInputDevice(device);
+    }
   }
 }

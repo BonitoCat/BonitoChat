@@ -5,6 +5,8 @@
 
 import 'package:fluffychat/config/app_config.dart';
 import 'package:fluffychat/config/themes.dart';
+import 'package:fluffychat/l10n/l10n.dart';
+import 'package:fluffychat/pages/call/zoomable_stream.dart';
 import 'package:fluffychat/widgets/avatar.dart';
 import 'package:fluffychat/widgets/clickable_gesture_detector.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
@@ -21,6 +23,9 @@ class CallTile extends StatelessWidget {
   final double width, height;
   final bool handRaised, connected, isSpeaking;
 
+  /// Makes the video zoomable and adds a button for showing it in full screen.
+  final VoidCallback? onFullscreen;
+
   const CallTile({
     super.key,
     this.video,
@@ -34,12 +39,16 @@ class CallTile extends StatelessWidget {
     this.margin,
     required this.connected,
     required this.isSpeaking,
+    this.onFullscreen,
   });
 
   @override
   Widget build(BuildContext context) {
     final video = this.video?.track;
     final theme = Theme.of(context);
+    final onFullscreen = this.onFullscreen;
+    final showVideo = video != null && !video.muted;
+    final zoomable = showVideo && onFullscreen != null;
     final borderWidth = isSpeaking ? 5.0 : 1.0;
 
     return SizedBox(
@@ -63,7 +72,19 @@ class CallTile extends StatelessWidget {
           borderRadius: BorderRadius.circular(AppConfig.borderRadius),
           child: Stack(
             children: [
-              video != null && !video.muted
+              zoomable
+                  ? ZoomableStream.track(
+                      video,
+                      onTap: onTap,
+                      actions: [
+                        StreamActionButton(
+                          icon: Icons.fullscreen,
+                          tooltip: L10n.of(context).showInFullscreen,
+                          onPressed: onFullscreen,
+                        ),
+                      ],
+                    )
+                  : showVideo
                   ? lk.VideoTrackRenderer(video, fit: fit)
                   : Center(
                       child: Avatar(
@@ -72,12 +93,13 @@ class CallTile extends StatelessWidget {
                         name: user.calcDisplayname(),
                       ),
                     ),
-              Positioned.fill(
-                child: ClickableGestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: onTap,
+              if (!zoomable)
+                Positioned.fill(
+                  child: ClickableGestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onTap,
+                  ),
                 ),
-              ),
               if (handRaised)
                 Positioned(
                   top: 8,
