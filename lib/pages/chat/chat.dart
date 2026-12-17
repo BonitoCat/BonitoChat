@@ -14,14 +14,18 @@ import 'package:fluffychat/config/setting_keys.dart';
 import 'package:fluffychat/config/themes.dart';
 import 'package:fluffychat/l10n/l10n.dart';
 import 'package:fluffychat/pages/chat/chat_view.dart';
+import 'package:fluffychat/pages/chat/edit_history_dialog.dart';
 import 'package:fluffychat/pages/chat/event_info_dialog.dart';
 import 'package:fluffychat/pages/chat/events/message_actions.dart';
 import 'package:fluffychat/pages/chat/input_bar.dart';
+import 'package:fluffychat/pages/chat/scheduled_messages_dialog.dart';
 import 'package:fluffychat/pages/chat/start_poll_bottom_sheet.dart';
+import 'package:fluffychat/pages/chat/threads_dialog.dart';
 import 'package:fluffychat/pages/chat/trust_user_key_dialog.dart';
 import 'package:fluffychat/pages/chat/utils/web_file_to_x_file.dart';
 import 'package:fluffychat/pages/chat_details/chat_details.dart';
 import 'package:fluffychat/utils/adaptive_bottom_sheet.dart';
+import 'package:fluffychat/utils/date_time_extension.dart';
 import 'package:fluffychat/utils/desktop_tray.dart';
 import 'package:fluffychat/utils/error_reporter.dart';
 import 'package:fluffychat/utils/file_selector.dart';
@@ -29,10 +33,12 @@ import 'package:fluffychat/utils/matrix_live_kit_calls/matrix_live_kit_call.dart
 import 'package:fluffychat/utils/matrix_sdk_extensions/filtered_timeline_extension.dart';
 import 'package:fluffychat/utils/matrix_sdk_extensions/matrix_file_extension.dart';
 import 'package:fluffychat/utils/matrix_sdk_extensions/matrix_locals.dart';
+import 'package:fluffychat/utils/matrix_sdk_extensions/related_events_extension.dart';
 import 'package:fluffychat/utils/ogg_opus_remuxer.dart';
 import 'package:fluffychat/utils/other_party_can_receive.dart';
 import 'package:fluffychat/utils/platform_infos.dart';
 import 'package:fluffychat/utils/retry_failed_events.dart';
+import 'package:fluffychat/utils/scheduled_messages.dart';
 import 'package:fluffychat/utils/show_scaffold_dialog.dart';
 import 'package:fluffychat/widgets/adaptive_dialogs/show_ok_cancel_alert_dialog.dart';
 import 'package:fluffychat/widgets/adaptive_dialogs/show_text_input_dialog.dart';
@@ -274,9 +280,156 @@ class ChatController extends State<ChatPageWithRoom>
         ?.eventId;
   }
 
-  void enterThread(String eventId) => setState(() {
-    activeThreadId = eventId;
-  });
+  void enterThread(String eventId) {
+    setState(() {
+      activeThreadId = eventId;
+    });
+    _setThreadReadMarker();
+  }
+
+  final Map<String, String> _threadReadMarkers = {};
+
+  Future<void> _setThreadReadMarker() async {
+    final threadId = activeThreadId;
+    if (threadId == null) return;
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+
+    final latestEvent = timeline?.events.firstWhereOrNull(
+      (event) =>
+          event.relationshipType == RelationshipTypes.thread &&
+          event.relationshipEventId == threadId &&
+          event.status.isSynced,
+    );
+    if (latestEvent == null) return;
+    if (_threadReadMarkers[threadId] == latestEvent.eventId) return;
+
+    final previousMarker = _threadReadMarkers[threadId];
+    _threadReadMarkers[threadId] = latestEvent.eventId;
+    try {
+      await room.client.postReceipt(
+        room.id,
+        AppSettings.sendPublicReadReceipts.value
+            ? ReceiptType.mRead
+            : ReceiptType.mReadPrivate,
+        latestEvent.eventId,
+        threadId: threadId,
+      );
+    } catch (e, s) {
+      Logs().w('Unable to mark thread as read', e, s);
+      if (previousMarker == null) {
+        _threadReadMarkers.remove(threadId);
+        return;
+      }
+      _threadReadMarkers[threadId] = previousMarker;
+    }
+  }
+
+  Future<void> showThreadsAction() async {
+    final threadId = await showThreadsDialog(context, room);
+    if (threadId == null || !mounted) return;
+
+    if (activeThreadId != null) closeThread();
+    final isLoaded =
+        timeline?.events.any((event) => event.eventId == threadId) ?? false;
+    if (!isLoaded) await scrollToEventId(threadId);
+    if (!mounted) return;
+
+    enterThread(threadId);
+  }
+
+  Future<void> jumpToDateAction() async {
+    final l10n = L10n.of(context);
+    final scaffoldMessenger = ScaffoldMessenger.of(context);
+    final now = DateTime.now();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: now,
+      firstDate: DateTime(2014),
+      lastDate: now,
+    );
+    if (date == null || !mounted) return;
+
+    final result = await showFutureLoadingDialog(
+      context: context,
+      future: () => room.findEventIdByDate(date),
+    );
+    if (result.isError || !mounted) return;
+
+    final eventId = result.result;
+    if (eventId == null) {
+      scaffoldMessenger.showSnackBar(
+        SnackBar(content: Text(l10n.noMessageFoundForDate)),
+      );
+      return;
+    }
+
+    if (activeThreadId != null) closeThread();
+    await scrollToEventId(eventId);
+  }
+
+  bool supportsScheduledMessages = false;
+
+  Future<void> _checkScheduledMessagesSupport() async {
+    try {
+      final isSupported = await room.client.supportsScheduledMessages();
+      if (!mounted || !isSupported) return;
+      setState(() => supportsScheduledMessages = true);
+    } catch (e) {
+      Logs().d('Unable to check support for scheduled messages', e);
+    }
+  }
+
+  Future<void> scheduleMessageAction() async {
+    final l10n = L10n.of(context);
+    final scaffoldMessenger = ScaffoldMessenger.of(context);
+    void showHint(String text) =>
+        scaffoldMessenger.showSnackBar(SnackBar(content: Text(text)));
+
+    if (attachments.isNotEmpty) {
+      showHint(l10n.attachmentsCannotBeScheduled);
+      return;
+    }
+    final text = sendController.text.trim();
+    if (text.isEmpty || editEvent != null) {
+      showHint(l10n.writeMessageToSchedule);
+      return;
+    }
+
+    final proceed = await showTrustUserInRoomDialog(context, room);
+    if (!mounted || !proceed) return;
+
+    final sendAt = await pickScheduleTime(context);
+    if (sendAt == null || !mounted) return;
+    if (!sendAt.isAfter(DateTime.now())) {
+      showHint(l10n.pleaseChooseFutureTime);
+      return;
+    }
+
+    final result = await showFutureLoadingDialog(
+      context: context,
+      future: () => room.scheduleMessage(
+        room.buildTextContent(
+          _keepPlusLinesLiteral(text),
+          inReplyTo: replyEvent,
+          threadRootEventId: activeThreadId,
+          threadLastEventId: threadLastEventId,
+        ),
+        sendAt,
+      ),
+    );
+    if (result.isError || !mounted) return;
+
+    _storeInputTimeoutTimer?.cancel();
+    Matrix.of(context).store.remove('draft_$roomId');
+    setState(() {
+      sendController.clear();
+      _inputTextIsEmpty = true;
+      replyEvent = null;
+    });
+    showHint(l10n.messageScheduledFor(sendAt.localizedTime(context)));
+  }
 
   void closeThread() => setState(() {
     activeThreadId = null;
@@ -520,6 +673,7 @@ class ChatController extends State<ChatPageWithRoom>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _shareItems();
       _checkMatrixRtcCallSupport();
+      _checkScheduledMessagesSupport();
       if (widget.action == 'call') {
         Matrix.of(context).activeCallRoomId.value = room.id;
       }
@@ -643,6 +797,7 @@ class ChatController extends State<ChatPageWithRoom>
   void updateView() {
     if (!mounted) return;
     setReadMarker();
+    _setThreadReadMarker();
     setState(() {});
   }
 
@@ -689,6 +844,7 @@ class ChatController extends State<ChatPageWithRoom>
     if (state != AppLifecycleState.resumed) return;
     if (!mounted) return;
     setReadMarker();
+    _setThreadReadMarker();
   }
 
   String? _setReadMarkerEventId;
@@ -1592,6 +1748,9 @@ class ChatController extends State<ChatPageWithRoom>
       case AddPopupMenuActions.location:
         sendLocationAction();
         return;
+      case AddPopupMenuActions.schedule:
+        scheduleMessageAction();
+        return;
     }
   }
 
@@ -1688,6 +1847,18 @@ class ChatController extends State<ChatPageWithRoom>
 
   @override
   void showEventInfo(Event event) => event.showInfoDialog(context);
+
+  @override
+  bool isEventEdited(Event event) {
+    final timeline = this.timeline;
+    if (timeline == null) return false;
+
+    return event.hasAggregatedEvents(timeline, RelationshipTypes.edit);
+  }
+
+  @override
+  Future<void> showEditHistory(Event event) =>
+      showEditHistoryDialog(context, event);
 
   void cancelReplyEventAction() => setState(() {
     if (editEvent != null) {
@@ -1789,4 +1960,5 @@ enum AddPopupMenuActions {
   photoCamera,
   videoCamera,
   location,
+  schedule,
 }

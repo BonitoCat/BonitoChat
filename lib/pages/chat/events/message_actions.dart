@@ -40,6 +40,10 @@ abstract class MessageActionDelegate {
 
   void showEventInfo(Event event);
 
+  bool isEventEdited(Event event);
+
+  Future<void> showEditHistory(Event event);
+
   Future<void> toggleReaction(Event event, String emoji);
 
   Future<void> resendFailedEvent(Event event);
@@ -56,6 +60,7 @@ enum MessageAction {
   pin,
   copy,
   download,
+  editHistory,
   info,
   delete,
   report,
@@ -112,6 +117,7 @@ List<MessageAction> availableMessageActions(
     if (delegate.canPinEvent(event)) MessageAction.pin,
     if (_hasText(event)) MessageAction.copy,
     if (_fileMessageTypes.contains(event.messageType)) MessageAction.download,
+    if (delegate.isEventEdited(event)) MessageAction.editHistory,
     MessageAction.info,
     if (delegate.canRedactEvent(event)) MessageAction.delete,
     MessageAction.report,
@@ -142,6 +148,7 @@ IconData _actionIcon(MessageAction action, bool pinned) => switch (action) {
   MessageAction.pin => pinned ? Icons.push_pin : Icons.push_pin_outlined,
   MessageAction.copy => Icons.copy_outlined,
   MessageAction.download => Icons.download_outlined,
+  MessageAction.editHistory => Icons.history_outlined,
   MessageAction.info => Icons.info_outlined,
   MessageAction.delete => Icons.delete_outlined,
   MessageAction.report => Icons.flag_outlined,
@@ -159,6 +166,7 @@ String _actionLabel(L10n l10n, MessageAction action, bool pinned) =>
       MessageAction.pin => pinned ? l10n.unpin : l10n.pinMessage,
       MessageAction.copy => l10n.copyText,
       MessageAction.download => l10n.downloadFile,
+      MessageAction.editHistory => l10n.editHistory,
       MessageAction.info => l10n.messageInfo,
       MessageAction.delete => l10n.redactMessage,
       MessageAction.report => l10n.reportMessage,
@@ -221,6 +229,8 @@ Future<void> performMessageAction(
       delegate.copyEvent(event);
     case MessageAction.download:
       await event.saveFile(context);
+    case MessageAction.editHistory:
+      await delegate.showEditHistory(event);
     case MessageAction.info:
       delegate.showEventInfo(event);
     case MessageAction.delete:

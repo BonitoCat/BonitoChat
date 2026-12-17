@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:fluffychat/l10n/l10n.dart';
 import 'package:fluffychat/pages/chat/events/map_bubble.dart';
+import 'package:fluffychat/utils/live_location.dart';
 import 'package:fluffychat/widgets/adaptive_dialogs/adaptive_dialog_action.dart';
 import 'package:fluffychat/widgets/future_loading_dialog.dart';
 import 'package:geolocator/geolocator.dart';
@@ -90,13 +91,68 @@ class SendLocationDialogState extends State<SendLocationDialog> {
     Navigator.of(context, rootNavigator: false).pop();
   }
 
+  Future<void> shareLiveAction(Duration duration) async {
+    setState(() => isSending = true);
+    final result = await showFutureLoadingDialog(
+      context: context,
+      future: () => LiveLocationSharer.start(
+        widget.room,
+        duration,
+        initialPosition: LiveLocationPosition(
+          latitude: position!.latitude,
+          longitude: position!.longitude,
+          timestamp: position!.timestamp,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (result.isError) {
+      setState(() => isSending = false);
+      return;
+    }
+    Navigator.of(context, rootNavigator: false).pop();
+  }
+
   @override
   Widget build(BuildContext context) {
     Widget contentWidget;
     if (position != null) {
-      contentWidget = MapBubble(
-        latitude: position!.latitude,
-        longitude: position!.longitude,
+      contentWidget = Column(
+        mainAxisSize: .min,
+        children: [
+          Flexible(
+            child: MapBubble(
+              latitude: position!.latitude,
+              longitude: position!.longitude,
+            ),
+          ),
+          if (widget.room.canShareLiveLocation) ...[
+            const SizedBox(height: 16),
+            Text(L10n.of(context).shareLiveLocation),
+            Text(
+              L10n.of(context).shareLiveLocationDescription,
+              style: Theme.of(context).textTheme.bodySmall,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final (label, duration) in const [
+                  ('15 min', Duration(minutes: 15)),
+                  ('1 h', Duration(hours: 1)),
+                  ('8 h', Duration(hours: 8)),
+                ])
+                  ActionChip(
+                    label: Text(label),
+                    onPressed: isSending
+                        ? null
+                        : () => shareLiveAction(duration),
+                  ),
+              ],
+            ),
+          ],
+        ],
       );
     } else if (disabled) {
       contentWidget = Text(L10n.of(context).locationDisabledNotice);
