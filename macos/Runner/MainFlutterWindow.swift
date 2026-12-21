@@ -12,7 +12,12 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
 
-    if WindowState.shouldStartZoomed() {
+    let zoomed = WindowState.shouldStartZoomed()
+    // A window that opens unzoomed sends no resize, so the state from an
+    // earlier start would be restored next time.
+    WindowState.saveZoomed(zoomed)
+    savedZoomed = zoomed
+    if zoomed {
       self.zoom(nil)
     }
     NotificationCenter.default.addObserver(

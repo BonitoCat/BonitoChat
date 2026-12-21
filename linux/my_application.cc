@@ -717,7 +717,11 @@ static void my_application_activate(GApplication* application) {
   geometry.min_height = 500;
   gtk_window_set_geometry_hints(window, nullptr, &geometry, GDK_HINT_MIN_SIZE);
   gtk_window_set_position(window, GTK_WIN_POS_CENTER);
-  if (should_start_maximized()) {
+  gboolean maximized = should_start_maximized();
+  // A window that opens windowed sends no state change, so the state from an
+  // earlier start would be restored next time.
+  save_maximized(maximized);
+  if (maximized) {
     gtk_window_maximize(window);
   }
 

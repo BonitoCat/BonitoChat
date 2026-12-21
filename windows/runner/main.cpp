@@ -28,8 +28,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(864, 720);
-  if (!window.CreateAndShow(L"BonitoChat", origin, size,
-                           ShouldStartMaximized())) {
+  const bool maximized = ShouldStartMaximized();
+  // A window that opens windowed may send no size change, so the state from
+  // an earlier start would be restored next time.
+  SaveMaximized(maximized);
+  if (!window.CreateAndShow(L"BonitoChat", origin, size, maximized)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
