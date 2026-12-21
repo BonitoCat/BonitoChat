@@ -5,6 +5,7 @@
 #include <flutter/flutter_view_controller.h>
 
 #include <memory>
+#include <optional>
 
 #include "win32_window.h"
 
@@ -23,6 +24,12 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  // Saves for the next start whether the window is maximized.
+  void RememberMaximized(HWND window, WPARAM size_type);
+
+  // What RememberMaximized saved last.
+  std::optional<bool> saved_maximized_;
+
   // The project to run.
   flutter::DartProject project_;
 

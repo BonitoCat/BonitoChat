@@ -11,6 +11,7 @@ import 'package:fluffychat/l10n/l10n.dart';
 import 'package:fluffychat/utils/adaptive_bottom_sheet.dart';
 import 'package:fluffychat/utils/desktop_tray.dart';
 import 'package:fluffychat/utils/platform_infos.dart';
+import 'package:fluffychat/utils/window_start_mode.dart';
 import 'package:fluffychat/widgets/layouts/max_width_body.dart';
 import 'package:fluffychat/widgets/settings_switch_list_tile.dart';
 import 'package:go_router/go_router.dart';
@@ -81,7 +82,7 @@ class SettingsChatView extends StatelessWidget {
                   setting: AppSettings.startInTray,
                   onChanged: DesktopTray.setStartInTray,
                 ),
-              if (DesktopTray.isSupported)
+              if (WindowStartMode.isSupported)
                 ListTile(
                   title: Text(L10n.of(context).windowOnStart),
                   trailing: DropdownButton<WindowStartMode>(
@@ -89,9 +90,7 @@ class SettingsChatView extends StatelessWidget {
                       AppConfig.borderRadius / 2,
                     ),
                     underline: const SizedBox.shrink(),
-                    value: WindowStartMode.fromName(
-                      AppSettings.windowStartMode.value,
-                    ),
+                    value: WindowStartMode.current,
                     items: WindowStartMode.values
                         .map(
                           (mode) => DropdownMenuItem(
@@ -103,9 +102,8 @@ class SettingsChatView extends StatelessWidget {
                     onChanged: (mode) async {
                       if (mode == null) return;
 
-                      await AppSettings.windowStartMode.setItem(mode.name);
+                      await mode.save();
                       controller.updateState();
-                      await DesktopTray.setWindowStartMode(mode);
                     },
                   ),
                 ),

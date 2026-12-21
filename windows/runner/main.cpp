@@ -4,6 +4,7 @@
 
 #include "flutter_window.h"
 #include "utils.h"
+#include "window_state.h"
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
@@ -27,7 +28,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(864, 720);
-  if (!window.CreateAndShow(L"BonitoChat", origin, size)) {
+  if (!window.CreateAndShow(L"BonitoChat", origin, size,
+                           ShouldStartMaximized())) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);
