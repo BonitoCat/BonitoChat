@@ -1,6 +1,7 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <glib/gstdio.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
@@ -442,14 +443,65 @@ static gboolean hidden_start_timeout(gpointer user_data) {
   return G_SOURCE_REMOVE;
 }
 
-static gchar* start_visible_marker_path() {
-  return g_build_filename(g_get_user_config_dir(), "bonitochat",
-                          "start-visible", nullptr);
+static gchar* config_file_path(const gchar* name) {
+  return g_build_filename(g_get_user_config_dir(), "bonitochat", name,
+                          nullptr);
 }
 
 static gboolean should_start_hidden() {
-  g_autofree gchar* marker = start_visible_marker_path();
+  g_autofree gchar* marker = config_file_path("start-visible");
   return !g_file_test(marker, G_FILE_TEST_EXISTS);
+}
+
+// Exists while the window is maximized, so the next start can restore it.
+static gchar* maximized_marker_path() {
+  return config_file_path("window-maximized");
+}
+
+static void save_maximized(gboolean maximized) {
+  g_autofree gchar* marker = maximized_marker_path();
+  if (!maximized) {
+    g_remove(marker);
+    return;
+  }
+
+  g_autofree gchar* dir = g_path_get_dirname(marker);
+  g_mkdir_with_parents(dir, 0700);
+  g_file_set_contents(marker, "1", -1, nullptr);
+}
+
+// The Dart side writes "maximized" or "windowed" to window-start-mode, and
+// removes the file to restore the state from when the window was last closed.
+static gboolean should_start_maximized() {
+  g_autofree gchar* mode_path = config_file_path("window-start-mode");
+  g_autofree gchar* mode = nullptr;
+  if (g_file_get_contents(mode_path, &mode, nullptr, nullptr)) {
+    g_strstrip(mode);
+    if (g_strcmp0(mode, "maximized") == 0) {
+      return TRUE;
+    }
+    if (g_strcmp0(mode, "windowed") == 0) {
+      return FALSE;
+    }
+  }
+
+  g_autofree gchar* marker = maximized_marker_path();
+  return g_file_test(marker, G_FILE_TEST_EXISTS);
+}
+
+static gboolean on_window_state(GtkWidget* widget, GdkEventWindowState* event,
+                                gpointer user_data) {
+  if ((event->changed_mask & GDK_WINDOW_STATE_MAXIMIZED) == 0) {
+    return FALSE;
+  }
+  // Hiding to the tray or quitting must not count as unmaximizing.
+  if (!gtk_widget_get_visible(widget) ||
+      (event->new_window_state & GDK_WINDOW_STATE_WITHDRAWN) != 0) {
+    return FALSE;
+  }
+
+  save_maximized((event->new_window_state & GDK_WINDOW_STATE_MAXIMIZED) != 0);
+  return FALSE;
 }
 
 static gchar* app_icon_path() {
@@ -665,11 +717,16 @@ static void my_application_activate(GApplication* application) {
   geometry.min_height = 500;
   gtk_window_set_geometry_hints(window, nullptr, &geometry, GDK_HINT_MIN_SIZE);
   gtk_window_set_position(window, GTK_WIN_POS_CENTER);
+  if (should_start_maximized()) {
+    gtk_window_maximize(window);
+  }
 
   g_signal_connect(window, "delete-event", G_CALLBACK(on_delete_event), self);
   g_signal_connect(window, "focus-out-event", G_CALLBACK(on_focus_out), self);
   g_signal_connect(window, "focus-in-event", G_CALLBACK(on_focus_in), self);
   g_signal_connect(window, "destroy", G_CALLBACK(on_window_destroy), self);
+  g_signal_connect(window, "window-state-event", G_CALLBACK(on_window_state),
+                   nullptr);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(project, self->dart_entrypoint_arguments);

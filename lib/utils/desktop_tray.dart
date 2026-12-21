@@ -9,6 +9,24 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:matrix/matrix.dart';
 
+/// How the window opens. Read by the native runner from
+/// `$XDG_CONFIG_HOME/bonitochat/window-start-mode`.
+enum WindowStartMode {
+  /// Maximized if the window was maximized when it was last closed.
+  remember,
+  maximized,
+  windowed;
+
+  static WindowStartMode fromName(String name) => WindowStartMode.values
+      .firstWhere((mode) => mode.name == name, orElse: () => remember);
+
+  String localized(L10n l10n) => switch (this) {
+    remember => l10n.windowStartRemember,
+    maximized => l10n.windowStartMaximized,
+    windowed => l10n.windowStartWindowed,
+  };
+}
+
 abstract class DesktopTray {
   static const MethodChannel _channel = MethodChannel('bonitochat/tray');
 
@@ -58,6 +76,9 @@ abstract class DesktopTray {
 
     update();
     await setStartInTray(AppSettings.startInTray.value);
+    await setWindowStartMode(
+      WindowStartMode.fromName(AppSettings.windowStartMode.value),
+    );
 
     final bool anyLoggedIn = clients().any(
       (Client client) => client.isLogged(),
@@ -67,13 +88,15 @@ abstract class DesktopTray {
     await showWindow();
   }
 
-  static File get _startVisibleMarker {
+  static File _configFile(String name) {
     final String configHome =
         Platform.environment['XDG_CONFIG_HOME'] ??
         '${Platform.environment['HOME']}/.config';
 
-    return File('$configHome/bonitochat/start-visible');
+    return File('$configHome/bonitochat/$name');
   }
+
+  static File get _startVisibleMarker => _configFile('start-visible');
 
   static Future<void> setStartInTray(bool enabled) async {
     if (!isSupported) return;
@@ -89,6 +112,25 @@ abstract class DesktopTray {
 
       await marker.parent.create(recursive: true);
       await marker.writeAsString('1');
+    } on FileSystemException {
+      return;
+    }
+  }
+
+  static Future<void> setWindowStartMode(WindowStartMode mode) async {
+    if (!isSupported) return;
+
+    final File file = _configFile('window-start-mode');
+    try {
+      if (mode == WindowStartMode.remember) {
+        if (!await file.exists()) return;
+
+        await file.delete();
+        return;
+      }
+
+      await file.parent.create(recursive: true);
+      await file.writeAsString(mode.name);
     } on FileSystemException {
       return;
     }

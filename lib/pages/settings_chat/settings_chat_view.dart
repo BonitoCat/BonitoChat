@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
+import 'package:fluffychat/config/app_config.dart';
 import 'package:fluffychat/config/setting_keys.dart';
 import 'package:fluffychat/config/themes.dart';
 import 'package:fluffychat/l10n/l10n.dart';
@@ -79,6 +80,34 @@ class SettingsChatView extends StatelessWidget {
                   subtitle: L10n.of(context).startInTrayDescription,
                   setting: AppSettings.startInTray,
                   onChanged: DesktopTray.setStartInTray,
+                ),
+              if (DesktopTray.isSupported)
+                ListTile(
+                  title: Text(L10n.of(context).windowOnStart),
+                  trailing: DropdownButton<WindowStartMode>(
+                    borderRadius: BorderRadius.circular(
+                      AppConfig.borderRadius / 2,
+                    ),
+                    underline: const SizedBox.shrink(),
+                    value: WindowStartMode.fromName(
+                      AppSettings.windowStartMode.value,
+                    ),
+                    items: WindowStartMode.values
+                        .map(
+                          (mode) => DropdownMenuItem(
+                            value: mode,
+                            child: Text(mode.localized(L10n.of(context))),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (mode) async {
+                      if (mode == null) return;
+
+                      await AppSettings.windowStartMode.setItem(mode.name);
+                      controller.updateState();
+                      await DesktopTray.setWindowStartMode(mode);
+                    },
+                  ),
                 ),
               SettingsSwitchListTile.adaptive(
                 title: L10n.of(context).sendOnEnter,
