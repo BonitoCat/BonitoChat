@@ -3,6 +3,7 @@
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "window_state.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -41,6 +42,11 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  // Before Flutter and its plugins, which may consume the message.
+  if (message == WM_SIZE) {
+    RememberMaximized(hwnd, wparam);
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -58,4 +64,21 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);
+}
+
+void FlutterWindow::RememberMaximized(HWND window, WPARAM size_type) {
+  // Minimizing keeps the state from before. The window is sized once before
+  // it is shown, which does not count either.
+  if ((size_type != SIZE_MAXIMIZED && size_type != SIZE_RESTORED) ||
+      !::IsWindowVisible(window)) {
+    return;
+  }
+
+  const bool maximized = size_type == SIZE_MAXIMIZED;
+  if (saved_maximized_ == maximized) {
+    return;
+  }
+
+  saved_maximized_ = maximized;
+  SaveMaximized(maximized);
 }

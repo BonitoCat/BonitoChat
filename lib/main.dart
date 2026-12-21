@@ -25,6 +25,7 @@ import 'package:universal_html/universal_html.dart' as web;
 
 import 'config/setting_keys.dart';
 import 'utils/background_push.dart';
+import 'utils/window_start_mode.dart';
 import 'widgets/fluffy_chat_app.dart';
 
 ReceivePort? mainIsolateReceivePort;
@@ -68,6 +69,7 @@ void main(List<String> args) => runZonedGuarded(() async {
   Logs().i('Welcome to ${AppSettings.applicationName.value} <3');
 
   kEnableMatrixSdkBenchmarks = AppSettings.benchmarksInLogs.value;
+  WindowStartMode.current.writeForRunner();
 
   if (!_vodozemacInitialized) {
     await vod.init(

@@ -54,6 +54,9 @@ enum AppSettings<T> {
   screenShareHeight<int>('dev.bonito.screen_share_height', 1080),
   screenShareFrameRate<int>('dev.bonito.screen_share_frame_rate', 30),
   startInTray<bool>('dev.bonito.start_in_tray', true),
+
+  /// One of [WindowStartMode]'s names.
+  windowStartMode<String>('dev.bonito.window_start_mode', 'remember'),
   displayNavigationRail<bool>('chat.fluffy.display_navigation_rail', false),
 
   /// Width of the chat list in column mode; 0 = platform default.

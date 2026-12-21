@@ -4,12 +4,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import 'package:emoji_picker_flutter/emoji_picker_flutter.dart';
+import 'package:fluffychat/config/app_config.dart';
 import 'package:fluffychat/config/setting_keys.dart';
 import 'package:fluffychat/config/themes.dart';
 import 'package:fluffychat/l10n/l10n.dart';
 import 'package:fluffychat/utils/adaptive_bottom_sheet.dart';
 import 'package:fluffychat/utils/desktop_tray.dart';
 import 'package:fluffychat/utils/platform_infos.dart';
+import 'package:fluffychat/utils/window_start_mode.dart';
 import 'package:fluffychat/widgets/layouts/max_width_body.dart';
 import 'package:fluffychat/widgets/settings_switch_list_tile.dart';
 import 'package:go_router/go_router.dart';
@@ -79,6 +81,31 @@ class SettingsChatView extends StatelessWidget {
                   subtitle: L10n.of(context).startInTrayDescription,
                   setting: AppSettings.startInTray,
                   onChanged: DesktopTray.setStartInTray,
+                ),
+              if (WindowStartMode.isSupported)
+                ListTile(
+                  title: Text(L10n.of(context).windowOnStart),
+                  trailing: DropdownButton<WindowStartMode>(
+                    borderRadius: BorderRadius.circular(
+                      AppConfig.borderRadius / 2,
+                    ),
+                    underline: const SizedBox.shrink(),
+                    value: WindowStartMode.current,
+                    items: WindowStartMode.values
+                        .map(
+                          (mode) => DropdownMenuItem(
+                            value: mode,
+                            child: Text(mode.localized(L10n.of(context))),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (mode) async {
+                      if (mode == null) return;
+
+                      await mode.save();
+                      controller.updateState();
+                    },
+                  ),
                 ),
               SettingsSwitchListTile.adaptive(
                 title: L10n.of(context).sendOnEnter,
